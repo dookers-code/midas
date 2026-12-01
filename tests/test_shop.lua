@@ -111,6 +111,18 @@ check("bad listing rejected", select(1, S.BuyAuction(nil, 5, 9, "x")) == false a
 S.BuyCommodity(7, 5, "x"); fire("AUCTION_HOUSE_CLOSED")
 check("AH close resets", S.state.step == "idle")
 
+-- the protected call must be the FIRST thing a click does: no state change or interface update before it
+local orderSnapshot
+C_AuctionHouse.StartCommoditiesPurchase = function(id, qty)
+  orderSnapshot = { changesSoFar = changes, step = S.state.step }
+  calls[#calls + 1] = "start:" .. id .. ":" .. qty
+end
+local c0 = changes
+S.BuyCommodity(7, 3, "Peacebloom")
+check("protected call happens before any state/UI update", orderSnapshot and orderSnapshot.changesSoFar == c0 and orderSnapshot.step == "idle")
+check("state is updated right after the call", S.state.step == "quoting")
+S.Reset()
+
 -- ladder cost and price guard
 local L = { { p = 100, q = 10 }, { p = 120, q = 10 }, { p = 150, q = 100 } }
 check("ladder: within first listing", S.LadderCost(L, 5) == 500)

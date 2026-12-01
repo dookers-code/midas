@@ -68,9 +68,11 @@ function S.BuyCommodity(itemID, qty, name, expectedTotal)
   end
   token = token + 1
   local tok = token
+  -- The protected call comes FIRST, before any state or interface updates: the game only honours it as the
+  -- direct result of a real click, so nothing else may run in between.
+  C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)
   set({ step = "quoting", kind = "commodity", id = itemID, qty = qty, name = name, expectedTotal = expectedTotal })
   log(("quote requested: item %s x%d (expected total %s)"):format(tostring(itemID), qty, tostring(expectedTotal)))
-  C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)   -- must be inside the click handler
   C_Timer.After(QUOTE_TIMEOUT, function()
     if tok == token and state.step == "quoting" then fail("No price quote received. Refresh the listings and try again.") end
   end)
@@ -150,6 +152,11 @@ pcall(f.RegisterEvent, f, "ADDON_ACTION_BLOCKED")
 pcall(f.RegisterEvent, f, "ADDON_ACTION_FORBIDDEN")
 f:SetScript("OnEvent", function(_, event, a1, a2)
   if event ~= "UI_ERROR_MESSAGE" or S.Busy() then log(("event %s %s %s"):format(event, tostring(a1), tostring(a2))) end
+  if event == "COMMODITY_PRICE_UPDATED" then S.lastQuote = { unit = a1, total = a2 }
+  elseif event == "COMMODITY_PRICE_UNAVAILABLE" then S.lastUnavailable = true
+  elseif (event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN") and a1 == (ns.name or "Midas") then
+    S.lastBlocked = a2
+  end
   if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
     -- The game refused one of our calls (a1 = addon, a2 = function). Not something code can work around.
     if a1 == (ns.name or "Midas") and S.Busy() then
