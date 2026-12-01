@@ -195,6 +195,11 @@ function P.Submit(spec)
   local api = C_AuctionHouse
   if spec.kind == "commodity" and not api.PostCommodity then return false, "This client has no PostCommodity." end
   if spec.kind ~= "commodity" and not api.PostItem then return false, "This client has no PostItem." end
+  -- The AH throttles requests; one sent while it is not ready can be dropped silently, so wait instead.
+  if api.IsThrottledMessageSystemReady and not api.IsThrottledMessageSystemReady() then
+    log("post not sent: the auction house is busy (throttled)")
+    return false, "The auction house is busy. Wait a second and press Post again."
+  end
 
   token = token + 1
   local tok = token
@@ -206,14 +211,16 @@ function P.Submit(spec)
     api.PostItem(loc, spec.duration, qty, nil, unit)
   end
   set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
-  log(("post sent: %s x%d at %d (%s, duration %s)"):format(tostring(spec.name), qty, unit, tostring(spec.kind), tostring(spec.duration)))
+  log(("post sent: %s (id %s) x%d at %d (%s, bag %s slot %s, duration %s)"):format(tostring(spec.name), tostring(spec.itemID),
+    qty, unit, tostring(spec.kind), tostring(spec.bag), tostring(spec.slot), tostring(spec.duration)))
   C_Timer.After(TIMEOUT, function()
     if tok ~= token or state.step ~= "posting" then return end
     -- no success event: fall back to checking whether the items left the bags
     if spec.countFn and spec.before and spec.countFn(spec.itemID) < spec.before then
       done(("Posted %d x %s."):format(qty, spec.name or "item"))
     else
-      fail("No confirmation from the game. Check My auctions before posting again.")
+      local why = state.notice and (" The game said: " .. state.notice) or ""
+      fail("No confirmation from the game. Check My auctions before posting again." .. why)
     end
   end)
   return true
@@ -223,17 +230,24 @@ end
 -- server replies
 ---------------------------------------------------------------------------
 local f = CreateFrame("Frame")
-for _, ev in ipairs({ "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "UI_ERROR_MESSAGE",
+for _, ev in ipairs({ "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", "UI_ERROR_MESSAGE",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "AUCTION_HOUSE_CLOSED" }) do
   pcall(f.RegisterEvent, f, ev)
 end
 f:SetScript("OnEvent", function(_, event, a1, a2)
+  if state.step == "posting" and event ~= "UI_ERROR_MESSAGE" then log("event " .. event .. " " .. tostring(a1)) end
   if event == "AUCTION_HOUSE_AUCTION_CREATED" then
     if state.step == "posting" then
       done(("Posted %d x %s."):format(state.qty or 0, state.name or "item"))
     end
   elseif event == "AUCTION_HOUSE_POST_ERROR" then
     if state.step == "posting" then fail("The game refused the post. Nothing was posted.") end
+  elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
+    -- the request never reached the server; nothing was posted and it is safe to try again
+    if state.step == "posting" then fail("The auction house was too busy and dropped the request. Nothing was posted; try again in a moment.") end
+  elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED" then
+    log("throttled response received")
   elseif event == "UI_ERROR_MESSAGE" then
     local msg = a2 or a1
     if state.step == "posting" and type(msg) == "string" then

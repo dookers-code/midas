@@ -117,6 +117,26 @@ P.Submit({ kind = "item", bag = 1, slot = 2, itemID = 9, name = "Sword", qty = 1
 check("item post uses PostItem with nil bid and the buyout", calls[#calls] == "posti:1:2:2:1:nil:99999")
 fire("AUCTION_HOUSE_AUCTION_CREATED"); P.Reset()
 
+-- throttle: a busy AH must not receive the post at all
+local ready = false
+C_AuctionHouse.IsThrottledMessageSystemReady = function() return ready end
+calls = {}
+local okT, errT = P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 1, unit = 5, duration = 1 })
+check("busy AH: post is not sent, with a helpful message", okT == false and errT:find("busy", 1, true) and #calls == 0 and P.state.step == "idle")
+ready = true
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 1, unit = 5, duration = 1 })
+check("ready AH: post is sent", #calls > 0 and P.state.step == "posting")
+fire("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+check("dropped request is reported as not posted", P.state.step == "failed" and P.state.message:find("dropped", 1, true) and P.state.message:find("Nothing was posted", 1, true))
+P.Reset()
+-- timeout failure carries the game's error text
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Giant Egg", qty = 1, unit = 5, duration = 1, before = 3, countFn = function() return 3 end })
+fire("UI_ERROR_MESSAGE", 1, "That item cannot be auctioned.")
+pump(clock + 10)
+check("timeout message includes the game's error", P.state.step == "failed" and P.state.message:find("That item cannot be auctioned.", 1, true))
+P.Reset()
+C_AuctionHouse.IsThrottledMessageSystemReady = nil
+
 -- validation (nothing is sent)
 calls = {}
 check("price must be >= 1", select(1, P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 1, unit = 0, duration = 1 })) == false)

@@ -232,7 +232,10 @@ local function onPostClick()
   local warns = currentWarnings(f, deposit())
   if #warns > 0 then
     -- the accept button's click makes the protected call as its first action
-    UI.Confirm({ title = "Check this price before posting", lines = warns, accept = "Post anyway" }, function() P.Submit(spec) end)
+    UI.Confirm({ title = "Check this price before posting", lines = warns, accept = "Post anyway" }, function()
+      local ok, err = P.Submit(spec)   -- still the first thing the click does; messages come after
+      if not ok and err then setStatus(err) end
+    end)
     return
   end
   local ok, err = P.Submit(spec)   -- the protected call, first thing after the reads above
