@@ -133,6 +133,29 @@ pump(clock + 10)
 check("timeout message includes the game's error", P.state.step == "failed" and P.state.message:find("That item cannot be auctioned.", 1, true))
 P.Reset()
 
+-- item kind comes from the game (by item location), with fallbacks
+_G.Enum = { ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 } }
+local seenArg
+C_AuctionHouse.GetItemCommodityStatus = function(arg) seenArg = arg; return 2 end
+local kind, src = P.Kind(3, 2, 12207)
+check("Kind: asks the game with the item LOCATION, not an item key", kind == "commodity" and src == "game" and type(seenArg) == "table" and seenArg.bag == 3 and seenArg.slot == 2)
+C_AuctionHouse.GetItemCommodityStatus = function() return 1 end
+check("Kind: game says single item", P.Kind(0, 1, 5) == "item")
+C_AuctionHouse.GetItemCommodityStatus = function() return true end
+check("Kind: boolean true means commodity", P.Kind(0, 1, 5) == "commodity")
+C_AuctionHouse.GetItemCommodityStatus = function() return false end
+check("Kind: boolean false means single item", P.Kind(0, 1, 5) == "item")
+C_AuctionHouse.GetItemCommodityStatus = function() return 0 end
+_G.C_Item = { GetItemMaxStackSizeByID = function() return 20 end }
+local k2, s2 = P.Kind(0, 1, 5)
+check("Kind: unknown status falls back to stack size (stackable = commodity)", k2 == "commodity" and s2 == "guess")
+_G.C_Item = { GetItemMaxStackSizeByID = function() return 1 end }
+check("Kind: unstackable falls back to single item", P.Kind(0, 1, 5) == "item")
+C_AuctionHouse.GetItemCommodityStatus = function() error("Usage: ...") end
+_G.C_Item = { GetItemInfo = function() return "x", "", 1, 1, 1, "", "", 20 end }
+check("Kind: an erroring API falls back to GetItemInfo's stack size", P.Kind(0, 1, 5) == "commodity")
+C_AuctionHouse.GetItemCommodityStatus = nil
+
 -- Inspect describes the situation and survives missing/erroring APIs
 _G.C_Item = { DoesItemExist = function() return true end, GetItemID = function() return 7 end, GetStackCount = function() return 20 end, IsBound = function() return false end }
 C_AuctionHouse.IsSellItemValid = function() return true end

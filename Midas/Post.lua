@@ -88,23 +88,29 @@ end
 -- item facts
 ---------------------------------------------------------------------------
 -- "commodity" (sold by quantity at a unit price) or "item" (a single auction with a buyout).
--- Uses the game's own classification; falls back to "stackable = commodity" if that is unavailable.
+-- The game classifies the item itself: GetItemCommodityStatus takes the ITEM LOCATION (not an item key) and
+-- returns Enum.ItemCommodityStatus (Item = 1, Commodity = 2, Unknown = 0) or possibly a boolean. Falls back to
+-- "stackable = commodity" only if that gives no answer. Returns kind, source (for the log).
 function P.Kind(bag, slot, itemID)
   local api = C_AuctionHouse
-  if ItemLocation and ItemLocation.CreateFromBagAndSlot and api and api.GetItemKeyFromItem and api.GetItemCommodityStatus then
-    local ok, status = pcall(function()
-      local key = api.GetItemKeyFromItem(ItemLocation:CreateFromBagAndSlot(bag, slot))
-      return api.GetItemCommodityStatus(key)
-    end)
-    local enum = Enum and Enum.ItemCommodityStatus
-    if ok and enum then
-      if status == enum.Commodity then return "commodity" end
-      if status == enum.Item then return "item" end
+  if ItemLocation and ItemLocation.CreateFromBagAndSlot and api and api.GetItemCommodityStatus then
+    local ok, status = pcall(function() return api.GetItemCommodityStatus(ItemLocation:CreateFromBagAndSlot(bag, slot)) end)
+    if ok then
+      local enum = Enum and Enum.ItemCommodityStatus
+      if status == true or (enum and status == enum.Commodity) then return "commodity", "game" end
+      if status == false or (enum and status == enum.Item) then return "item", "game" end
     end
   end
-  local info = { C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(itemID) }
-  local maxStack = type(info[1]) == "table" and info[1].stackCount or info[8]
-  return (maxStack and maxStack > 1) and "commodity" or "item"
+  local maxStack
+  if C_Item and C_Item.GetItemMaxStackSizeByID then
+    local ok, v = pcall(C_Item.GetItemMaxStackSizeByID, itemID)
+    if ok then maxStack = tonumber(v) end
+  end
+  if not maxStack and C_Item and C_Item.GetItemInfo then
+    local info = { C_Item.GetItemInfo(itemID) }
+    maxStack = type(info[1]) == "table" and info[1].stackCount or info[8]
+  end
+  return (maxStack and maxStack > 1) and "commodity" or "item", "guess"
 end
 
 -- What a vendor pays for one of the item, in copper (0 if it can't be sold to a vendor or is unknown).
@@ -149,7 +155,8 @@ function P.Inspect(spec)
     add("item.stack", function() return C_Item.GetStackCount(loc) end)
     add("item.bound", function() return C_Item.IsBound(loc) end)
     add("sellValid", function() return C_AuctionHouse.IsSellItemValid(loc, false) end)
-    add("commodityStatus", function() return C_AuctionHouse.GetItemCommodityStatus(C_AuctionHouse.GetItemKeyFromItem(loc)) end)
+    add("commodityStatus(loc)", function() return C_AuctionHouse.GetItemCommodityStatus(loc) end)
+    add("Kind()", function() return P.Kind(spec.bag, spec.slot, spec.itemID) end)
     -- both styles of duration value: 1/2/3 (an index) and hours (2/8/12/24/48); the game's answers show which it accepts
     for _, d in ipairs({ 1, 2, 3, 8, 12, 24, 48 }) do
       add("deposit[" .. d .. "]", function()

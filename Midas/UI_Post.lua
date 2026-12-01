@@ -214,7 +214,9 @@ end
 
 local function selectStack(st)
   panel.sel = st
-  panel.kind = P.Kind(st.bag, st.slot, st.id)
+  local kindSource
+  panel.kind, kindSource = P.Kind(st.bag, st.slot, st.id)
+  panel.kindSource = kindSource
   panel.sellable, panel.sellReason = P.CheckSellable(st.bag, st.slot)
   panel.qty = (panel.kind == "commodity") and st.count or math.min(st.stack or 1, st.count)
   panel.qtyBox:SetText(tostring(panel.qty))

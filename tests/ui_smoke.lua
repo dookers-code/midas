@@ -323,7 +323,7 @@ local posts, orderLog = {}, {}
 local atCall = {}
 local uiChanges = 0
 API.GetItemKeyFromItem = function(loc) return { itemID = loc.slot == 1 and 10 or 20 } end
-API.GetItemCommodityStatus = function(key) return key.itemID == 10 and 2 or 1 end   -- slot 2 is a single item
+API.GetItemCommodityStatus = function(loc) return loc.slot == 1 and 2 or 1 end   -- takes the item LOCATION; slot 2 is a single item
 API.IsSellItemValid = function(loc, display)
   if loc.slot == 2 then
     if display then fire("UI_ERROR_MESSAGE", 1, "That item can't be auctioned.") end
