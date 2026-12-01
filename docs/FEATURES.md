@@ -33,6 +33,14 @@ yet seen working in the client. **Idea** = not built.
 | **Settings** | undercut, stale hours, price guard, low-price warning %, buying on/off, coin icons, tooltip on/off, purchase-quote diagnostic | Verified |
 | **AH tab** | A "Midas" tab on the auction house frame that docks the window over it | Verified (position/growth tweak Simulated) |
 
+### Portal (local web page)
+| Feature | Status | Notes |
+|---|---|---|
+| `tools/portal.py`: browse Midas data in a browser at `http://127.0.0.1:8787` | Verified against real saved data (rendered in Edge) | Standard library only, local-only. Re-reads `Midas.lua` whenever the game writes it and archives new scans to SQLite like `ingest.py` |
+| **Items**: search with the same query language as the Prices tab, sortable columns, per-AH picker | Verified | `t:`/`c:`/`s:` category terms are ignored (categories come from the game client, not saved data). Extra filter `trend<-10` |
+| **Item page**: lowest / market value / 7-day change / quantity, price-over-time chart (scan history + price DB samples), saved listing ladder with cumulative cost, every archived scan of the item | Verified | Seller names are left out, as in the tooltip |
+| **Groups**, **Scans**, **Logs** pages | Verified | Logs have UI escape codes stripped |
+
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
 - Posting below the vendor price, or far below market, always asks for confirmation.
@@ -55,7 +63,8 @@ Roughly in the order they would be most useful. None of these are built.
    protected calls need one real click each).
 2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
    group and post it item by item with one click each.
-3. **Character portal** (below).
+3. **Character portal** (below). The market-data half exists (`tools/portal.py`); the character half needs the
+   snapshot module.
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
 5. **Crafting profit**: read recipes from the trade skill UI, price reagents from the price DB, show profit per
    craft and a crafting queue.
@@ -66,7 +75,7 @@ Roughly in the order they would be most useful. None of these are built.
 10. **Destroying helper**: milling / prospecting / disenchanting value vs selling.
 11. **Charts**: price history graphs per item from the SQLite history.
 
-## Idea: a local "character portal"
+## Idea: the character half of the portal
 Inspired by a friend's TSM Viewer (a local web page showing all of his characters). This is an *idea list*, not a
 copy of anything: it is designed from scratch around Midas's own data.
 
@@ -85,11 +94,9 @@ copy of anything: it is designed from scratch around Midas's own data.
 - Data is only as fresh as the last time that character was logged in (and opened its bank/mail).
 
 **What the tool would be**
-- `tools/portal.py`: Python standard library only (`http.server` + `sqlite3`), binding to `127.0.0.1` so it is local
-  only. It would ingest the character snapshots into SQLite (alongside the scan history), price items with the
-  newest AH price, and serve a single page with the views above. From WSL it is reachable from a Windows browser
-  at `http://127.0.0.1:<port>`. Charts can be drawn with plain SVG/canvas, so no external libraries or network are needed.
-- It could watch the SavedVariables file and reload itself whenever the game writes it.
+- New pages in the existing `tools/portal.py` (which already reloads when the game writes the SavedVariables and
+  draws charts in plain SVG). It would store the character snapshots in SQLite next to the scan history and price
+  items with the newest AH price.
 
-**Rough size:** the addon snapshot is small (one module plus a slash command); the portal is a medium-sized
-standalone tool. "Inventory across alts" (already on the wish list) is the same data and a natural first step.
+**Rough size:** the addon snapshot is small (one module plus a slash command); the portal pages are a few
+hundred lines on top of what exists. "Inventory across alts" (already on the wish list) is the same data and a natural first step.

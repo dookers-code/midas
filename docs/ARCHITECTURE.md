@@ -59,6 +59,19 @@ split one AH into several price tables).
 - Ingest skips scans whose timestamp already exists, so it is safe to run repeatedly. It normalises older scans'
   server id to the real one.
 
+### The portal (`tools/portal.py`, `tools/portal.html`)
+- `http.server` on `127.0.0.1` only (default port 8787, `--port`, `MIDAS_PORT`); requests whose `Host` is not
+  localhost are refused, so other web pages can't read the data. Uses `ingest.py`'s parser and `archive()`
+  (`--no-ingest` turns archiving off).
+- On every request it compares the SavedVariables' modification time and reloads (about 1.5 s) when the game wrote it.
+- Ports of `ns.MarketValue` and the query language live in `portal.py`; keep them in step with `Prices.lua` and
+  `Search.lua` (`tests/test_portal.py`). Its trend uses scan history from SQLite as well as the price DB samples, so it
+  shows a 7-day change sooner than the in-game tooltip.
+- History is matched across AH keys by the last part of the key (`Alliance`, `Horde`, `Neutral`), which also
+  covers scans archived under older key formats.
+- JSON API: `/api/state`, `/api/search?q=&ah=&sort=&desc=&limit=`, `/api/item?id=`, `/api/groups?ah=`, `/api/scans`,
+  `/api/logs`, `/api/reload`. The page is plain JavaScript with no external files; charts are hand-drawn SVG.
+
 ## How the main features work
 
 ### Scanning
@@ -116,6 +129,7 @@ and build lazily. The main window can **dock** into another frame (`UI.Dock/Undo
 | `test_shop.lua` | Purchase state machine, price guard, game errors, call ordering |
 | `test_post.lua` | Money parsing, suggestions, warnings, duration detection, item kind, post state machine |
 | `test_tooltip.lua` | Tooltip content, trend colours, Shift line (no layout shift), Shift refresh |
+| `test_portal.py` | The portal's Python port of market value, trend and the query language; log cleanup |
 | `ui_smoke.lua` | Loads all files in TOC order, builds every tab, scripted end-to-end flows against a fake auction house |
 
 Conventions that paid off: after writing a test, **break the code on purpose** (a "mutation") and confirm the test

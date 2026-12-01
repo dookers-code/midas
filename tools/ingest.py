@@ -55,10 +55,16 @@ def parse_lua(text):
         out[name] = val()
     return out
 
-def main():
-    paths = glob.glob(os.path.join(WOW, "WTF", "Account", "*", "SavedVariables", "Midas.lua"))
-    if not paths: sys.exit("Midas.lua not found; /reload in game first")
-    con = sqlite3.connect(DB)
+def saved_files():
+    """Every account's Midas SavedVariables file."""
+    return glob.glob(os.path.join(WOW, "WTF", "Account", "*", "SavedVariables", "Midas.lua"))
+
+def load_saved(path):
+    """The MidasDB table from one SavedVariables file (empty dict if the file has none)."""
+    return parse_lua(open(path, encoding="utf8", errors="replace").read()).get("MidasDB") or {}
+
+def open_db(path=DB):
+    con = sqlite3.connect(path)
     con.executescript("""
     CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY, time INTEGER, realm TEXT, rows INTEGER, ctx TEXT, UNIQUE(time, realm));
     CREATE TABLE IF NOT EXISTS prices(scan_id INTEGER, item_id INTEGER, min_buyout REAL, quantity INTEGER, num_auctions INTEGER,
@@ -68,22 +74,31 @@ def main():
     cols = [r[1] for r in con.execute("PRAGMA table_info(scans)")]
     if "ctx" not in cols: con.execute("ALTER TABLE scans ADD COLUMN ctx TEXT")
     if "mode" not in cols: con.execute("ALTER TABLE scans ADD COLUMN mode TEXT DEFAULT 'full'")
+    return con
+
+def archive(con, data):
+    """Append the scans in one MidasDB table that are not in the database yet. Returns how many were added."""
     added = 0
-    for path in paths:
-        data = parse_lua(open(path, encoding="utf8", errors="replace").read()).get("MidasDB") or {}
-        for scan in (data.get("scans") or {}).values():
-            if con.execute("SELECT 1 FROM scans WHERE time=?", (scan["time"],)).fetchone(): continue
-            realm = scan["realm"]
-            if data.get("serverID") and "|" in realm:   # older scans carried a layer id as the server part
-                realm = str(data["serverID"]) + "|" + realm.split("|", 1)[1]
-            cur = con.execute("INSERT OR IGNORE INTO scans(time,realm,rows,ctx,mode) VALUES(?,?,?,?,?)",
-                              (scan["time"], realm, scan["rows"], json.dumps(scan.get("ctx")), scan.get("mode", "full")))
-            if cur.rowcount == 0: continue
-            sid = cur.lastrowid
-            con.executemany("INSERT INTO prices VALUES(?,?,?,?,?)",
-                            [(sid, iid, v[1], v[2], v[3]) for iid, v in scan["items"].items()])
-            added += 1
+    for scan in (data.get("scans") or {}).values():
+        if con.execute("SELECT 1 FROM scans WHERE time=?", (scan["time"],)).fetchone(): continue
+        realm = scan["realm"]
+        if data.get("serverID") and "|" in realm:   # older scans carried a layer id as the server part
+            realm = str(data["serverID"]) + "|" + realm.split("|", 1)[1]
+        cur = con.execute("INSERT OR IGNORE INTO scans(time,realm,rows,ctx,mode) VALUES(?,?,?,?,?)",
+                          (scan["time"], realm, scan["rows"], json.dumps(scan.get("ctx")), scan.get("mode", "full")))
+        if cur.rowcount == 0: continue
+        sid = cur.lastrowid
+        con.executemany("INSERT INTO prices VALUES(?,?,?,?,?)",
+                        [(sid, iid, v[1], v[2], v[3]) for iid, v in scan["items"].items()])
+        added += 1
     con.commit()
+    return added
+
+def main():
+    paths = saved_files()
+    if not paths: sys.exit("Midas.lua not found; /reload in game first")
+    con = open_db()
+    added = sum(archive(con, load_saved(path)) for path in paths)
     print(f"added {added} new scan(s) to {os.path.abspath(DB)}")
 
 if __name__ == "__main__":

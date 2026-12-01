@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midas portal</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --line: #33332f; --line-soft: #2a2a27;
+  --text: #f0efec; --text-2: #c3c2b7; --muted: #8d8c84;
+  --accent: #e0b44a; --accent-ink: #1a1a19;
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --up: #e66767; --down: #3fb27f;
+  --gold: #ffd100; --silver: #c0c0c0; --copper: #eda55f;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f4f3ef; --surface: #fcfcfb; --surface-2: #f0efea; --line: #dcdad3; --line-soft: #e8e6e0;
+    --text: #0b0b0b; --text-2: #52514e; --muted: #7a7972;
+    --accent: #9a6a00; --accent-ink: #fff;
+    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
+    --up: #c43c3b; --down: #187a4f;
+    --gold: #9a7400; --silver: #6f6f6f; --copper: #a3561c;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.muted { color: var(--muted); }
+.sub { color: var(--text-2); }
+
+header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1200px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.brand { font-weight: 700; letter-spacing: .02em; color: var(--accent); font-size: 16px; margin-right: 4px; }
+nav { display: flex; gap: 2px; }
+nav a { text-decoration: none; padding: 6px 12px; border-radius: 6px; color: var(--text-2); }
+nav a:hover { background: var(--surface-2); color: var(--text); }
+nav a.on { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+.status, #status { color: var(--muted); font-size: 12.5px; display: flex; gap: 12px; align-items: center; }
+select, .btn { background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+.btn { cursor: pointer; }
+.btn:hover { border-color: var(--muted); }
+
+main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+.warn { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+        border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+
+.search { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.search input { flex: 1; padding: 10px 14px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; outline: none; }
+.search input:focus { border-color: var(--accent); }
+.hints { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; font-size: 12.5px; align-items: center; }
+.chip { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 999px; padding: 2px 10px; cursor: pointer; color: var(--text-2); font-family: ui-monospace, monospace; font-size: 12px; }
+.chip:hover { border-color: var(--accent); color: var(--text); }
+.chip.plain { font-family: inherit; cursor: default; }
+.chip.plain:hover { border-color: var(--line-soft); color: var(--text-2); }
+a.chip { text-decoration: none; font-family: inherit; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; color: var(--text-2); font-size: 12.5px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none; }
+th.sortable { cursor: pointer; }
+th.sortable:hover { color: var(--text); }
+th .arrow { color: var(--accent); margin-left: 3px; }
+td { padding: 7px 12px; border-bottom: 1px solid var(--line-soft); }
+tr:last-child td { border-bottom: 0; }
+tbody tr.link { cursor: pointer; }
+tbody tr.link:hover td { background: var(--surface-2); }
+.id { color: var(--muted); font-size: 12px; margin-left: 6px; }
+.up { color: var(--up); } .down { color: var(--down); }
+.foot { padding: 10px 12px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line-soft); display: flex; justify-content: space-between; }
+
+.money .g { color: var(--gold); } .money .s { color: var(--silver); } .money .c { color: var(--copper); }
+
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.crumbs { margin-bottom: 10px; font-size: 13px; }
+.crumbs a { color: var(--text-2); text-decoration: none; }
+.crumbs a:hover { color: var(--text); }
+.title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.tile { padding: 12px 14px; }
+.tile .k { color: var(--text-2); font-size: 12.5px; }
+.tile .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.tile .h { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.section { margin-bottom: 18px; }
+.section > .card { padding: 14px; }
+.section > .card.flush { padding: 0; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+.ahlabel { font-size: 12.5px; color: var(--text-2); margin: 0 0 8px; }
+
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 260px; overflow: visible; }
+.chart .grid line { stroke: var(--line-soft); }
+.chart .axis text { fill: var(--muted); font-size: 11px; }
+.chart .series path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; }
+.chart .cross { stroke: var(--muted); stroke-width: 1; }
+.legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--text-2); margin-top: 6px; }
+.legend i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+       font-size: 12.5px; box-shadow: 0 4px 16px rgba(0,0,0,.25); white-space: nowrap; display: none; z-index: 2; }
+.tip .when { color: var(--muted); margin-bottom: 4px; }
+.tip .row { display: flex; gap: 8px; align-items: center; }
+.tip .row i { width: 12px; height: 2px; border-radius: 1px; }
+.tip .row b { font-weight: 600; }
+
+pre.log { margin: 0; padding: 12px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; max-height: 70vh; overflow: auto; color: var(--text-2); }
+.groupcard { margin-bottom: 16px; }
+.groupcard .gh { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.empty { padding: 30px; text-align: center; color: var(--muted); }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--text-2); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <span class="brand">Midas</span>
+    <nav id="nav">
+      <a href="#/items" data-v="items">Items</a>
+      <a href="#/groups" data-v="groups">Groups</a>
+      <a href="#/scans" data-v="scans">Scans</a>
+      <a href="#/logs" data-v="logs">Logs</a>
+    </nav>
+    <span class="spacer"></span>
+    <div class="status">
+      <label>AH <select id="ah"></select></label>
+      <span id="status"></span>
+      <button class="btn" id="reload" title="Re-read the SavedVariables now">Reload</button>
+    </div>
+  </div>
+</header>
+<main id="main"></main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- helpers
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const svgNS = "http://www.w3.org/2000/svg";
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+async function api(path, params) {
+  const q = params ? "?" + new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== "")) : "";
+  const r = await fetch(path + q);
+  if (!r.ok) throw new Error(path + ": " + r.status);
+  return r.json();
+}
+function money(c) {
+  const el = h("span", { class: "money num" });
+  if (c == null) { el.textContent = "–"; el.classList.add("muted"); return el; }
+  c = Math.round(c);
+  const g = Math.floor(c / 10000), sv = Math.floor(c / 100) % 100, cp = c % 100;
+  if (g) el.append(g.toLocaleString(), h("span", { class: "g" }, "g"), " ");
+  if (g || sv) el.append(String(sv), h("span", { class: "s" }, "s"), " ");
+  el.append(String(cp), h("span", { class: "c" }, "c"));
+  return el;
+}
+function moneyText(c) {
+  if (c == null) return "–";
+  c = Math.round(c);
+  const g = Math.floor(c / 10000), sv = Math.floor(c / 100) % 100, cp = c % 100;
+  return (g ? g.toLocaleString() + "g " : "") + (g || sv ? sv + "s " : "") + cp + "c";
+}
+function ago(t) {
+  if (!t) return "–";
+  const d = Date.now() / 1000 - t;
+  if (d < 90) return "just now";
+  if (d < 5400) return Math.round(d / 60) + "m ago";
+  if (d < 172800) return Math.round(d / 3600) + "h ago";
+  return Math.round(d / 86400) + "d ago";
+}
+function when(t) { return new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+function fmtNum(n) { return n == null ? "–" : Math.round(n).toLocaleString(); }
+function trendEl(p) {
+  if (p == null) return h("span", { class: "muted num", title: "needs two prices at least 6 hours apart within 7 days" }, "–");
+  const r = Math.round(p * 10) / 10;
+  return h("span", { class: "num " + (r > 0 ? "up" : r < 0 ? "down" : "muted") }, (r > 0 ? "▲ +" : r < 0 ? "▼ " : "") + r + "%");
+}
+function itemName(r) { return r.name || ("item " + r.id); }
+
+// ---------------------------------------------------------------- state & routing
+const S = { state: null, ah: localStorage.getItem("midas.ah") || null, sort: "name", desc: false, q: "" };
+const main = document.getElementById("main");
+const ahSel = document.getElementById("ah");
+
+function route() {
+  const [path, query] = location.hash.replace(/^#/, "").split("?");
+  const parts = path.split("/").filter(Boolean);
+  return { view: parts[0] || "items", arg: parts[1], params: new URLSearchParams(query || "") };
+}
+function go(hash) { if (location.hash !== hash) location.hash = hash; else render(); }
+
+async function loadState() {
+  S.state = await api("/api/state");
+  const keys = S.state.ahs.map(a => a.key);
+  if (!keys.includes(S.ah)) S.ah = keys[0] || null;
+  ahSel.replaceChildren(...S.state.ahs.map(a => h("option", { value: a.key, selected: a.key === S.ah }, `${a.label} (${a.items.toLocaleString()})`)));
+  const st = document.getElementById("status");
+  st.replaceChildren(
+    h("span", { title: "When the game last scanned" }, "scan " + ago(S.state.lastScanTime)),
+    h("span", { title: "When the portal last read Midas.lua (it re-reads automatically when the game writes it)" },
+      "read " + ago(S.state.loadedAt)));
+}
+ahSel.addEventListener("change", () => { S.ah = ahSel.value; localStorage.setItem("midas.ah", S.ah); render(); });
+document.getElementById("reload").addEventListener("click", async () => { await api("/api/reload"); await loadState(); render(); });
+window.addEventListener("hashchange", render);
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
+    e.preventDefault();
+    if (route().view !== "items") go("#/items");
+    setTimeout(() => document.getElementById("q")?.focus(), 0);
+  }
+});
+
+let renderSeq = 0;
+async function render() {
+  const r = route(), my = ++renderSeq;
+  for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("on", a.dataset.v === (r.view === "item" ? "items" : r.view));
+  try {
+    await loadState();
+    if (my !== renderSeq) return;
+    const warn = S.state.warnings.map(w => h("div", { class: "warn" }, w));
+    const view = { items: viewItems, item: viewItem, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
+    const node = await view(r, my);
+    if (node && my === renderSeq) main.replaceChildren(...warn, node);
+  } catch (e) {
+    main.replaceChildren(h("div", { class: "warn" }, "Could not reach the portal: " + e.message));
+  }
+}
+
+// ---------------------------------------------------------------- Items
+const COLS = [
+  ["name", "Item", false], ["m", "Lowest", true], ["mv", "Market value", true], ["trend", "7-day", true],
+  ["q", "Quantity", true], ["t", "Seen", true],
+];
+const EXAMPLES = ["peacebloom", "g:herbs", "mv>10g", "qty>500 min<20s", "trend<-10", "age>2d"];
+
+function itemTable(rows, { sortable, onSort } = {}) {
+  const head = h("tr", null, COLS.map(([k, label, num]) => {
+    const th = h("th", { class: (num ? "num " : "") + (sortable ? "sortable" : "") }, label);
+    if (sortable && S.sort === k) th.append(h("span", { class: "arrow" }, S.desc ? "▼" : "▲"));
+    if (sortable) th.addEventListener("click", () => onSort(k));
+    return th;
+  }));
+  const body = rows.map(r => h("tr", { class: "link", onclick: () => go("#/item/" + r.id) },
+    h("td", null, h("a", { href: "#/item/" + r.id, style: "text-decoration:none", onclick: e => e.stopPropagation() }, itemName(r)), h("span", { class: "id" }, r.id)),
+    h("td", { class: "num" }, money(r.m)),
+    h("td", { class: "num" }, money(r.mv)),
+    h("td", { class: "num" }, trendEl(r.trend)),
+    h("td", { class: "num" }, fmtNum(r.q)),
+    h("td", { class: "num muted" }, ago(r.t))));
+  return h("table", null, h("thead", null, head), h("tbody", null, body));
+}
+
+async function viewItems(r, my) {
+  S.q = r.params.get("q") ?? S.q;
+  S.sort = r.params.get("sort") || S.sort;
+  S.desc = r.params.has("desc") ? r.params.get("desc") === "1" : S.desc;
+  let limit = Number(r.params.get("limit") || 200);
+  document.title = "Items · Midas";
+
+  const results = h("div");
+  let fetchSeq = 0;
+  // Only the results are redrawn while typing or sorting, so the search box keeps focus and what you typed.
+  async function update() {
+    history.replaceState(null, "", "#/items?" + new URLSearchParams({ q: S.q, sort: S.sort, desc: S.desc ? 1 : 0, ...(limit > 200 ? { limit } : {}) }));
+    const mine = ++fetchSeq;
+    const res = await api("/api/search", { q: S.q, ah: S.ah, sort: S.sort, desc: S.desc ? 1 : 0, limit });
+    if (mine !== fetchSeq) return;
+    const onSort = k => {
+      if (S.sort === k) S.desc = !S.desc; else { S.sort = k; S.desc = k !== "name"; }
+      update();
+    };
+    results.replaceChildren(
+      ...res.warnings.map(w => h("div", { class: "warn" }, w)),
+      h("div", { class: "card" },
+        res.rows.length ? itemTable(res.rows, { sortable: true, onSort }) : h("div", { class: "empty" }, "No items match."),
+        h("div", { class: "foot" },
+          h("span", null, res.total > res.rows.length ? `Showing ${res.rows.length.toLocaleString()} of ${res.total.toLocaleString()}` : `${res.total.toLocaleString()} items`),
+          res.total > res.rows.length ? h("a", { href: "#", onclick: e => { e.preventDefault(); limit *= 5; update(); } }, "Show more") : h("span"))));
+  }
+
+  const input = h("input", { id: "q", placeholder: "Search items: name, mv>5g, qty>100, g:herbs …", value: S.q, autocomplete: "off", spellcheck: "false" });
+  let timer;
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { S.q = input.value; limit = 200; update(); }, 150); });
+  input.addEventListener("keydown", e => { if (e.key === "Escape") { input.value = ""; S.q = ""; update(); } });
+  const hints = h("div", { class: "hints" },
+    h("span", { class: "muted" }, "Try"),
+    EXAMPLES.map(x => h("span", { class: "chip", onclick: () => { input.value = S.q = x; limit = 200; update(); input.focus(); } }, x)),
+    h("span", { class: "muted", style: "margin-left:auto" }, "Press ", h("kbd", null, "/"), " to search"));
+
+  await update();
+  if (my !== renderSeq) return null;
+  setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 0);
+  return h("div", null, h("div", { class: "search" }, input), hints, results);
+}
+
+// ---------------------------------------------------------------- Item detail
+function priceChart(ahs) {
+  const series = ahs.filter(a => a.points.length).map((a, i) => ({ label: a.label, color: `var(--series-${i + 1})`, pts: a.points }));
+  if (!series.length) return h("div", { class: "empty" }, "No price history yet.");
+  const all = series.flatMap(x => x.pts);
+  if (all.length < 2) return h("div", { class: "empty" }, "Only one price so far: history appears after the next scan.");
+
+  const W = 900, H = 260, L = 70, R = 16, T = 12, B = 28;
+  let t0 = Math.min(...all.map(p => p.t)), t1 = Math.max(...all.map(p => p.t));
+  if (t1 === t0) { t0 -= 3600; t1 += 3600; }
+  let lo = Math.min(...all.map(p => p.p)), hi = Math.max(...all.map(p => p.p));
+  const pad = (hi - lo) * 0.12 || hi * 0.1 || 1;
+  lo = Math.max(0, lo - pad); hi = hi + pad;
+  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R);
+  const y = p => T + (1 - (p - lo) / (hi - lo)) * (H - T - B);
+
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": "Lowest price over time" });
+  const grid = s("g", { class: "grid" }), axis = s("g", { class: "axis" });
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, yy = y(v);
+    grid.append(s("line", { x1: L, x2: W - R, y1: yy, y2: yy }));
+    axis.append(s("text", { x: L - 8, y: yy + 4, "text-anchor": "end" }, moneyText(v).replace(/ \d+c$/, (m) => (hi > 10000 ? "" : m))));
+  }
+  const span = t1 - t0, ticks = 5;
+  for (let i = 0; i <= ticks; i++) {
+    const t = t0 + span * i / ticks;
+    const d = new Date(t * 1000);
+    const label = span > 3 * 86400 ? d.toLocaleDateString([], { month: "short", day: "numeric" })
+                                   : d.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    axis.append(s("text", { x: x(t), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle" }, label));
+  }
+  svg.append(grid, axis);
+  const g = s("g", { class: "series" });
+  for (const se of series) {
+    g.append(s("path", { d: se.pts.map((p, i) => (i ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p.p).toFixed(1)).join(""), stroke: se.color }));
+    if (se.pts.length <= 40) for (const p of se.pts) g.append(s("circle", { class: "dot", cx: x(p.t), cy: y(p.p), r: 4, fill: se.color }));
+  }
+  svg.append(g);
+  const cross = s("line", { class: "cross", y1: T, y2: H - B, visibility: "hidden" });
+  const hot = s("circle", { r: 5, fill: "none", stroke: "var(--text)", "stroke-width": 2, visibility: "hidden" });
+  svg.append(cross, hot);
+
+  const tip = h("div", { class: "tip" });
+  const wrap = h("div", { class: "chart" }, svg, tip);
+  const times = [...new Set(all.map(p => p.t))].sort((a, b) => a - b);
+  svg.addEventListener("pointermove", e => {
+    const box = svg.getBoundingClientRect();
+    const vx = (e.clientX - box.left) / box.width * W;
+    let best = times[0];
+    for (const t of times) if (Math.abs(x(t) - vx) < Math.abs(x(best) - vx)) best = t;
+    cross.setAttribute("x1", x(best)); cross.setAttribute("x2", x(best)); cross.setAttribute("visibility", "visible");
+    const rows = series.map(se => [se, se.pts.find(p => p.t === best)]).filter(([, p]) => p);
+    if (rows.length) { hot.setAttribute("cx", x(best)); hot.setAttribute("cy", y(rows[0][1].p)); hot.setAttribute("visibility", "visible"); }
+    tip.replaceChildren(h("div", { class: "when" }, when(best)),
+      rows.map(([se, p]) => h("div", { class: "row" }, h("i", { style: "background:" + se.color }), h("b", null, money(p.p)), h("span", { class: "muted" }, se.label))));
+    tip.style.display = "block";
+    const px = x(best) / W * box.width;
+    tip.style.left = Math.min(px + 12, box.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = "8px";
+  });
+  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); hot.setAttribute("visibility", "hidden"); });
+  if (series.length > 1) wrap.append(h("div", { class: "legend" }, series.map(se => h("span", null, h("i", { style: "background:" + se.color }), se.label))));
+  return wrap;
+}
+
+function ladder(l) {
+  let cq = 0, cc = 0;
+  const rows = l.rows.map(r => {
+    cq += r.q || 0; cc += (r.p || 0) * (r.q || 0);
+    return h("tr", null, h("td", { class: "num" }, money(r.p)), h("td", { class: "num" }, fmtNum(r.q)),
+      h("td", { class: "num" }, fmtNum(cq)), h("td", { class: "num" }, money(cc)), h("td", { class: "num" }, money(cc / cq)));
+  });
+  return h("div", null,
+    h("div", { class: "ahlabel" }, `${l.label} · ${l.kind || "listings"} · seen ${ago(l.t)}`),
+    h("table", null, h("thead", null, h("tr", null, ["Price each", "Qty", "Total qty", "Cost to buy all", "Average each"].map(x => h("th", { class: "num" }, x)))),
+      h("tbody", null, rows)));
+}
+
+async function viewItem(r, my) {
+  const it = await api("/api/item", { id: r.arg });
+  if (my !== renderSeq) return null;
+  const name = itemName(it);
+  document.title = name + " · Midas";
+  const back = h("div", { class: "crumbs" }, h("a", { href: "#/items" + (S.q ? "?q=" + encodeURIComponent(S.q) : "") }, "← Items"));
+  const title = h("div", { class: "title" }, h("h1", null, name), h("span", { class: "muted" }, "#" + it.id),
+    it.groups.map(g => h("a", { class: "chip", href: "#/items?q=" + encodeURIComponent("g:" + g.replace(/ /g, "_")) }, g)));
+  if (!it.ahs.length) return h("div", null, back, title, h("div", { class: "card empty" }, "Midas has no price data for this item."));
+
+  const tiles = it.ahs.map(a => h("div", { class: "section" },
+    it.ahs.length > 1 ? h("div", { class: "ahlabel" }, a.label) : null,
+    h("div", { class: "tiles" },
+      h("div", { class: "card tile" }, h("div", { class: "k" }, "Lowest price"), h("div", { class: "v" }, money(a.m)), h("div", { class: "h" }, "seen " + ago(a.t))),
+      h("div", { class: "card tile" }, h("div", { class: "k" }, "Market value"), h("div", { class: "v" }, money(a.mv)), h("div", { class: "h" }, "average of recent samples")),
+      h("div", { class: "card tile" }, h("div", { class: "k" }, "7-day change"), h("div", { class: "v" }, trendEl(a.trend)), h("div", { class: "h" }, a.points.length + " price points")),
+      h("div", { class: "card tile" }, h("div", { class: "k" }, "Quantity listed"), h("div", { class: "v" }, fmtNum(a.q)), h("div", { class: "h" }, "on the AH at the last scan")))));
+
+  const chart = h("div", { class: "section" }, h("h2", null, "Lowest price over time"), h("div", { class: "card" }, priceChart(it.ahs)));
+
+  const scanRows = it.ahs.flatMap(a => a.scans.map(sc => ({ ...sc, label: a.label }))).sort((a, b) => b.t - a.t);
+  const scans = h("div", { class: "card" }, scanRows.length ? h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Scan"), h("th", null, "AH"), h("th", null, "Kind"), h("th", { class: "num" }, "Lowest"), h("th", { class: "num" }, "Quantity"), h("th", { class: "num" }, "Auctions"))),
+    h("tbody", null, scanRows.map(sc => h("tr", null, h("td", null, when(sc.t)), h("td", { class: "sub" }, sc.label), h("td", { class: "sub" }, sc.mode),
+      h("td", { class: "num" }, money(sc.p)), h("td", { class: "num" }, fmtNum(sc.q)), h("td", { class: "num" }, sc.mode === "full" ? fmtNum(sc.n) : h("span", { class: "muted", title: "quick scans don't count auctions" }, "–"))))))
+    : h("div", { class: "empty" }, "Not in any archived scan."));
+
+  const lists = h("div", { class: "card", style: "padding:14px" }, it.listings.length ? it.listings.map(ladder)
+    : h("div", { class: "empty" }, "No live listings saved. Search this item at the AH (Shopping or Post tab) to record them."));
+
+  return h("div", null, back, title, tiles, chart,
+    h("div", { class: "cols" },
+      h("div", { class: "section" }, h("h2", null, "Listings"), lists),
+      h("div", { class: "section" }, h("h2", null, "Scans"), scans)));
+}
+
+// ---------------------------------------------------------------- Groups, Scans, Logs
+async function viewGroups(r, my) {
+  const res = await api("/api/groups", { ah: S.ah });
+  if (my !== renderSeq) return null;
+  document.title = "Groups · Midas";
+  if (!res.groups.length) return h("div", { class: "card empty" }, "No groups yet. Make them in game on the Groups tab.");
+  return h("div", null, res.groups.map(g => h("div", { class: "card groupcard" },
+    h("div", { class: "gh" },
+      h("h2", { style: "margin:0" }, h("a", { href: "#/items?q=" + encodeURIComponent("g:" + g.name.replace(/ /g, "_")), style: "text-decoration:none" }, g.name)),
+      h("span", { class: "muted" }, `${g.items.length} items` + (g.queries.length ? ` · searches: ${g.queries.join(", ")}` : ""))),
+    g.warnings.map(w => h("div", { class: "warn", style: "margin:10px" }, w)),
+    g.items.length ? itemTable(g.items) : h("div", { class: "empty" }, "Empty group."))));
+}
+
+async function viewScans(r, my) {
+  const rows = await api("/api/scans");
+  if (my !== renderSeq) return null;
+  document.title = "Scans · Midas";
+  return h("div", null,
+    h("p", { class: "sub", style: "margin-top:0" }, `${S.state.archived} of ${S.state.scans} scans are archived in midas.sqlite.` +
+      (S.state.ingest ? " New scans are archived automatically when the portal reads Midas.lua." : " Archiving is off (--no-ingest).")),
+    h("div", { class: "card" }, rows.length ? h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "AH"), h("th", null, "Kind"), h("th", { class: "num" }, "Rows"), h("th", { class: "num" }, "Items"), h("th", null, "Archived"))),
+      h("tbody", null, rows.map(sc => h("tr", null, h("td", null, when(sc.time), h("span", { class: "id" }, ago(sc.time))), h("td", { class: "sub", title: sc.key }, sc.label), h("td", { class: "sub" }, sc.mode),
+        h("td", { class: "num" }, fmtNum(sc.rows)), h("td", { class: "num" }, fmtNum(sc.n_items)), h("td", { class: sc.archived ? "sub" : "muted" }, sc.archived ? "yes" : "not yet")))))
+      : h("div", { class: "empty" }, "No scans yet.")));
+}
+
+async function viewLogs(r, my) {
+  const logs = await api("/api/logs");
+  if (my !== renderSeq) return null;
+  document.title = "Logs · Midas";
+  const box = (title, lines) => h("div", { class: "section" }, h("h2", null, title, h("span", { class: "muted", style: "font-weight:400" }, ` · ${lines.length} lines`)),
+    h("div", { class: "card flush" }, h("pre", { class: "log" }, lines.length ? lines.slice().reverse().join("\n") : "(empty)")));
+  return h("div", null, h("p", { class: "sub", style: "margin-top:0" }, "Newest first. These are what the game wrote at the last /reload or logout."),
+    h("div", { class: "cols" }, box("Post log", logs.postLog), box("Shopping log", logs.shopLog)), box("General log", logs.log));
+}
+
+render();
+</script>
+</body>
+</html>
