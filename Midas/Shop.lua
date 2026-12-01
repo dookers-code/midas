@@ -4,7 +4,8 @@ local _, ns = ...
 --   idle -> quoting -> confirm -> buying -> done | failed        (stackable "commodity" items, bought by quantity)
 --   idle -> confirm -> buying -> done                            (single auctions, bought by auction id)
 -- StartCommoditiesPurchase / ConfirmCommoditiesPurchase / PlaceBid are hardware-event protected, so they
--- must be called straight from a button click, never from a timer. Nothing here buys without Confirm().
+-- must be called straight from a button click, never from a timer, and BEFORE any other work in the handler
+-- (verified in game: doing UI updates first got the call blocked). Nothing here buys without Confirm().
 local S = {}
 ns.Shop = S
 
@@ -161,7 +162,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
     -- The game refused one of our calls (a1 = addon, a2 = function). Not something code can work around.
     if a1 == (ns.name or "Midas") and S.Busy() then
       S.blocked = a2
-      fail(("The game blocked this call (%s): addons are not allowed to buy on this client. Use Blizzard's Buy tab."):format(tostring(a2)))
+      fail(("The game blocked this purchase call (%s). Another addon may be interfering; details are in MidasDB.shopLog. You can still buy in Blizzard's Buy tab."):format(tostring(a2)))
     end
   elseif event == "AUCTION_HOUSE_CLOSED" then
     if S.Busy() then S.Reset() end

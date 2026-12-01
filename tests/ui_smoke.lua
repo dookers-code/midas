@@ -235,15 +235,17 @@ if sp and sp.searchBtn then
   if lrow then try("click listing row", lrow._scripts.OnClick, lrow) end
   check("listing selected", sp.selListing and sp.selListing.id == 10)
 
-  -- default: buying is OFF. The tab guides to Blizzard's Buy tab and can never call a purchase API.
-  check("buying is off by default", ns.S("enableBuying") == false)
-  check("Buy button hidden, 'Close Midas view' shown", sp.buyBtn._shown == false and sp.gotoBtn._shown == true)
-  check("guidance names the item", sp.buyText:GetText():find("Blizzard's Buy tab", 1, true) and sp.buyText:GetText():find("Peacebloom", 1, true))
+  -- buying is ON by default; switching it off must hide Buy and make every purchase path inert
+  check("buying is on by default", ns.S("enableBuying") == true)
+  ns.SetS("enableBuying", false)
+  try("re-select listing (buying off)", lrow._scripts.OnClick, lrow)
+  check("off: Buy button hidden, 'Close Midas view' shown", sp.buyBtn._shown == false and sp.gotoBtn._shown == true)
+  check("off: guidance names the item", sp.buyText:GetText():find("Blizzard's Buy tab", 1, true) and sp.buyText:GetText():find("Peacebloom", 1, true))
   try("force-click hidden Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
   try("force-click hidden Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
-  check("no purchase API is ever called while buying is off", #purchases == 0)
+  check("off: no purchase API is ever called", #purchases == 0)
 
-  -- now opt in (experimental) and exercise the purchase flow
+  -- switch it back on and exercise the purchase flow
   ns.SetS("enableBuying", true)
   try("re-select listing", lrow._scripts.OnClick, lrow)
   check("Buy button appears when enabled", sp.buyBtn._shown == true and sp.gotoBtn._shown == false)

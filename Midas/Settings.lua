@@ -5,7 +5,7 @@ ns.defaults = {
   undercut = 1,      -- copper to undercut by when posting (0 = match the lowest price)
   staleHours = 48,   -- scan data older than this is shown dimmed
   tooltip = true,    -- show Midas lines in item tooltips
-  enableBuying = false, -- experimental: try to buy from the Shopping tab (the game blocks this on the current client)
+  enableBuying = true,  -- allow buying from the Shopping tab (two clicks: Buy, then Confirm)
   priceGuard = 10,   -- % a purchase quote may exceed the listings you saw before Confirm needs Shift (0 = off)
   chatDebug = false, -- print scan progress/debug lines to chat (/midas debug)
 }

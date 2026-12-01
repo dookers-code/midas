@@ -38,9 +38,9 @@ UI.RegisterPanel("settings", "Settings", function(f)
 
   panel.buy = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
   panel.buy:SetPoint("TOPLEFT", 12, -214)
-  local bl = UI.Text(f, "Try buying from the Shopping tab (experimental)", "GameFontNormal")
+  local bl = UI.Text(f, "Allow buying from the Shopping tab", "GameFontNormal")
   bl:SetPoint("LEFT", panel.buy, "RIGHT", 4, 0)
-  local bh = UI.Text(f, "Off by default: the game currently blocks addons from purchasing and shows a warning popup each time.", "GameFontHighlightSmall")
+  local bh = UI.Text(f, "Buying is always two clicks (Buy, then Confirm). Turn this off to hide the Buy button; Shopping then only shows what to look for in Blizzard's Buy tab.", "GameFontHighlightSmall")
   bh:SetPoint("TOPLEFT", 36, -240); bh:SetTextColor(0.7, 0.7, 0.7); bh:SetWidth(700)
 
   local save = UI.Button(f, "Save", 100, 24, function()

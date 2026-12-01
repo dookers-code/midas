@@ -133,7 +133,7 @@ local function refreshBuy()
   end
 
   if not buying then
-    -- The game does not let addons make purchases on this client, so guide the user to Blizzard's Buy tab.
+    -- Buying is switched off in Settings: just say where to buy it.
     panel.confirmBtn:Hide(); panel.cancelBtn:Hide()
     panel.qtyBox:Hide(); panel.qtyLabel:Hide(); panel.buyBtn:Hide()
     panel.gotoBtn:SetShown(id ~= nil)
@@ -144,7 +144,7 @@ local function refreshBuy()
       if l then qtyHint = ("  Look for the %s listing."):format(ns.Money(l.p)) end
       panel.buyText:SetText(("|cffaaaaaaBuy in Blizzard's Buy tab: search |r|cffffffff%s|r|cffaaaaaa.%s|r"):format(name, qtyHint))
     else
-      panel.buyText:SetText("|cffaaaaaaAddons can't buy on this client. Find deals here, then buy in Blizzard's Buy tab.|r")
+      panel.buyText:SetText("|cffaaaaaaBuying from Midas is turned off in Settings. Find deals here, then buy in Blizzard's Buy tab.|r")
     end
     return
   end
