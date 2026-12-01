@@ -234,6 +234,19 @@ if sp and sp.searchBtn then
   for _, row in ipairs(sp.llist.rows) do local d = rawget(row, "listing"); if d and d.id == 10 and not lrow then lrow = row end end
   if lrow then try("click listing row", lrow._scripts.OnClick, lrow) end
   check("listing selected", sp.selListing and sp.selListing.id == 10)
+
+  -- default: buying is OFF. The tab guides to Blizzard's Buy tab and can never call a purchase API.
+  check("buying is off by default", ns.S("enableBuying") == false)
+  check("Buy button hidden, 'Close Midas view' shown", sp.buyBtn._shown == false and sp.gotoBtn._shown == true)
+  check("guidance names the item", sp.buyText:GetText():find("Blizzard's Buy tab", 1, true) and sp.buyText:GetText():find("Peacebloom", 1, true))
+  try("force-click hidden Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
+  try("force-click hidden Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
+  check("no purchase API is ever called while buying is off", #purchases == 0)
+
+  -- now opt in (experimental) and exercise the purchase flow
+  ns.SetS("enableBuying", true)
+  try("re-select listing", lrow._scripts.OnClick, lrow)
+  check("Buy button appears when enabled", sp.buyBtn._shown == true and sp.gotoBtn._shown == false)
   sp.qtyBox:SetText("5")
   try("click Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
   check("Buy only requested a quote", #purchases == 1 and purchases[1] == "start:10:5")

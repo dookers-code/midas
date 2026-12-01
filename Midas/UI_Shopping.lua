@@ -117,6 +117,39 @@ local function refreshBuy()
   local id = selectedItemId()
   local ls = id and liveListings(id)
   local isCommodity = ls and ls.k == "commodity"
+  local buying = ns.S("enableBuying")
+
+  -- header: what is selected
+  if id then
+    local name = ns.ItemName(id) or ("item:" .. id)
+    local l = panel.selListing
+    if l then
+      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s"):format(name, ns.Money(l.p), l.q or 1, tostring(l.o or "?")))
+    else
+      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
+    end
+  else
+    panel.sel:SetText("|cff999999Click a listing, or an item on the left.|r")
+  end
+
+  if not buying then
+    -- The game does not let addons make purchases on this client, so guide the user to Blizzard's Buy tab.
+    panel.confirmBtn:Hide(); panel.cancelBtn:Hide()
+    panel.qtyBox:Hide(); panel.qtyLabel:Hide(); panel.buyBtn:Hide()
+    panel.gotoBtn:SetShown(id ~= nil)
+    if id then
+      local name = ns.ItemName(id) or ("item:" .. id)
+      local qtyHint = ""
+      local l = panel.selListing
+      if l then qtyHint = ("  Look for the %s listing."):format(ns.Money(l.p)) end
+      panel.buyText:SetText(("|cffaaaaaaBuy in Blizzard's Buy tab: search |r|cffffffff%s|r|cffaaaaaa.%s|r"):format(name, qtyHint))
+    else
+      panel.buyText:SetText("|cffaaaaaaAddons can't buy on this client. Find deals here, then buy in Blizzard's Buy tab.|r")
+    end
+    return
+  end
+
+  panel.gotoBtn:Hide()
   local canBuy = ns.IsAHOpen() and ls and #ls.l > 0 and not ns.Live.IsActive()
   if canBuy and not isCommodity and not panel.selListing then canBuy = false end   -- single auctions need a chosen row
 
@@ -125,22 +158,9 @@ local function refreshBuy()
   panel.cancelBtn:SetText(step == "confirm" and "Cancel" or "OK")
   panel.qtyBox:SetShown(isCommodity and true or false)
   panel.qtyLabel:SetShown(isCommodity and true or false)
+  panel.buyBtn:SetShown(true)
   panel.buyBtn:SetText(isCommodity and "Buy" or "Buy this listing")
   panel.buyBtn:SetEnabled((canBuy and (step == "idle" or step == "done" or step == "failed")) and true or false)
-
-  if id then
-    local name = ns.ItemName(id) or ("item:" .. id)
-    local l = panel.selListing
-    if isCommodity then
-      panel.sel:SetText(("|cffffd100%s|r  |cff999999buys from the lowest price upward|r"):format(name))
-    elseif l then
-      panel.sel:SetText(("|cffffd100%s|r  %s from %s"):format(name, ns.Money(l.p), tostring(l.o or "?")))
-    else
-      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
-    end
-  else
-    panel.sel:SetText("|cff999999Click a listing, or an item on the left, to buy.|r")
-  end
 
   if step == "quoting" then
     panel.buyText:SetText("Getting a price quote...")
@@ -412,6 +432,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.qtyBox:SetNumeric(true)
   panel.qtyBox:SetText("1")
   panel.buyBtn = UI.Button(f, "Buy", 150, 24, function()
+    if not ns.S("enableBuying") then return end
     local id = selectedItemId()
     local ls = id and liveListings(id)
     if not ls then return end
@@ -433,13 +454,21 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.buyText:SetPoint("BOTTOMLEFT", 252, 30)
   panel.buyText:SetWidth(480)
   panel.buyText:SetJustifyV("BOTTOM")
-  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function() ns.Shop.Confirm(IsShiftKeyDown()) end)   -- straight from the click
+  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function()
+    if ns.S("enableBuying") then ns.Shop.Confirm(IsShiftKeyDown()) end
+  end)   -- straight from the click
   panel.confirmBtn:SetPoint("BOTTOMLEFT", 248, 4)
   panel.cancelBtn = UI.Button(f, "Cancel", 80, 24, function()
     if ns.Shop.state.step == "confirm" then ns.Shop.Cancel() else ns.Shop.Reset() end
   end)
   panel.cancelBtn:SetPoint("LEFT", panel.confirmBtn, "RIGHT", 6, 0)
   panel.confirmBtn:Hide(); panel.cancelBtn:Hide()
+  panel.gotoBtn = UI.Button(f, "Close Midas view", 150, 24, function()
+    -- hand over to Blizzard's own UI; the user then clicks its Buy tab and searches for the item
+    if ns.UI.docked then ns.UI.Undock(true) else ns.UI.Toggle() end
+  end)
+  panel.gotoBtn:SetPoint("BOTTOMLEFT", 248, 4)
+  panel.gotoBtn:Hide()
 
   ns.Live.OnProgress = function(frac, text, clear)
     if clear then panel.bar:Hide(); panel.barBg:Hide(); updateControls(); return end

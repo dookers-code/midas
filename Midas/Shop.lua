@@ -146,9 +146,17 @@ for _, ev in ipairs({ "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", 
   pcall(f.RegisterEvent, f, ev)
 end
 pcall(f.RegisterEvent, f, "UI_ERROR_MESSAGE")
+pcall(f.RegisterEvent, f, "ADDON_ACTION_BLOCKED")
+pcall(f.RegisterEvent, f, "ADDON_ACTION_FORBIDDEN")
 f:SetScript("OnEvent", function(_, event, a1, a2)
   if event ~= "UI_ERROR_MESSAGE" or S.Busy() then log(("event %s %s %s"):format(event, tostring(a1), tostring(a2))) end
-  if event == "AUCTION_HOUSE_CLOSED" then
+  if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+    -- The game refused one of our calls (a1 = addon, a2 = function). Not something code can work around.
+    if a1 == (ns.name or "Midas") and S.Busy() then
+      S.blocked = a2
+      fail(("The game blocked this call (%s): addons are not allowed to buy on this client. Use Blizzard's Buy tab."):format(tostring(a2)))
+    end
+  elseif event == "AUCTION_HOUSE_CLOSED" then
     if S.Busy() then S.Reset() end
   elseif event == "UI_ERROR_MESSAGE" then
     -- the game's own red error text while we are mid-purchase: show it instead of guessing

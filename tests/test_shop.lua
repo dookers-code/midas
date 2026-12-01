@@ -23,6 +23,7 @@ end
 local money = 1000000
 _G.GetMoney = function() return money end
 _G.MidasDB = {}
+ns.name = "Midas"
 _G.date = os.date
 ns.IsAHOpen = function() return true end
 local guardPct = 10
@@ -161,6 +162,21 @@ fire("COMMODITY_PURCHASE_SUCCEEDED")
 check("late success after timeout is still recognised", S.state.step == "done" and S.state.message:find("Bought 5", 1, true))
 S.Reset()
 check("purchase log is kept", MidasDB.shopLog and #MidasDB.shopLog > 10)
+
+-- the game blocks the call (protected function): fail at once with a clear message, no waiting for a timeout
+S.BuyCommodity(7, 5, "Peacebloom")
+fire("ADDON_ACTION_BLOCKED", "Midas", "StartCommoditiesPurchase()")
+check("blocked call fails immediately", S.state.step == "failed" and S.state.message:find("blocked", 1, true) and S.state.message:find("Buy tab", 1, true))
+check("blocked function recorded", S.blocked == "StartCommoditiesPurchase()")
+pump(clock + 30)
+check("blocked purchase does not later time out into another state", S.state.step == "failed")
+S.Reset()
+S.BuyCommodity(7, 5, "Peacebloom")
+fire("ADDON_ACTION_BLOCKED", "SomeOtherAddon", "Foo()")
+check("a block attributed to another addon is ignored", S.state.step == "quoting")
+S.Reset()
+fire("ADDON_ACTION_BLOCKED", "Midas", "PostItem()")
+check("a block with no purchase running changes nothing", S.state.step == "idle")
 
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
