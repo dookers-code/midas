@@ -3,4 +3,4 @@
 # Tauri desktop app.
 [workspace]
 resolver = "2"
-members = ["midas-core", "midas-cli"]
+members = ["midas-core", "midas-cli", "midas-app"]

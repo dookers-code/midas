@@ -17,10 +17,16 @@ rust/
 │       ├── query.rs    the search language: parse `herb mv>5g g:flasks`, match rows
 │       ├── data.rs     rows per item, price history, groups, the search itself, loading everything
 │       └── archive.rs  the scan archive midas.sqlite: read history, add new scans
-└── midas-cli/          the `midas` command
+├── midas-cli/          the `midas` command
+│   └── src/main.rs
+└── midas-app/          the desktop app (Tauri): tools/portal.html in a native window
+    ├── build.rs        copies the page into ui/, then Tauri's own build step
+    ├── tauri.conf.json window, security (CSP) and installer settings
+    ├── capabilities/   what the page is allowed to call
+    ├── icons/          the gold coin, at the sizes Tauri wants
     └── src/main.rs
 ```
-Coming next: the Tauri desktop app around `portal.html`.
+Coming next: step 5b, connecting the app's page to midas-core.
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -198,3 +204,39 @@ Read `midas-core/src/archive.rs`, then `load` in `midas-core/src/data.rs`, then 
    small struct).
 4. Remove `tx.commit()?;` and run the tests. Which fail, and why? (Look up what happens when a `Transaction`
    is dropped.)
+
+### Lesson 5a: a Tauri window (PR: desktop app, part 1)
+Read `midas-app/Cargo.toml`, `build.rs`, `src/main.rs`, `tauri.conf.json` and `capabilities/default.json`.
+
+- **How a Tauri app is laid out.** A Rust program (`src/main.rs`) opens a native window that shows web pages
+  using the browser engine built into Windows (WebView2). The page is your normal HTML/CSS/JS, and in step 5b
+  it asks Rust for data instead of a web server.
+- **`build.rs`, a build script.** Cargo runs it *before* compiling the crate. Here it copies
+  `tools/portal.html` to `ui/index.html`, so the Python portal and the app share one page, and then calls
+  `tauri_build::build()`. `[build-dependencies]` in Cargo.toml are the crates only the build script uses.
+- **Macros that read files at compile time.** `tauri::generate_context!()` reads `tauri.conf.json` and bakes
+  the config and everything in `ui/` into the .exe. The app doesn't need the files at run time.
+- **Conditional attributes.** `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` hides the
+  console window in release builds only. `#!` (with `!`) applies to the whole crate, `#[...]` to the next item.
+- **Security in two layers:**
+  - **Capabilities** (`capabilities/default.json`): Tauri allows the page nothing unless it's listed. It only
+    has `core:default` now, and 5b will add our own commands.
+  - **CSP** (`csp` in tauri.conf.json): the browser's own rule list. Scripts only come from the app itself,
+    and nothing is loaded from the internet. Tauri adds hashes of the page's inline script automatically.
+- **Icons.** `icons/` holds the coin at the sizes Tauri wants. `icon.ico` is embedded into the .exe by the
+  build script, so it shows in the taskbar and Explorer.
+
+Run it from this folder (the first build takes several minutes; later ones are quick):
+```powershell
+cargo run -p midas-app
+```
+**What you should see:** a "Midas" window with the portal page: header, menu, styling. The data areas say
+they can't load. That's expected, because the page still calls `/api/...` and step 5b answers those calls
+from Rust.
+
+**Try it yourself**
+1. Change the window's `width`, `height` or `title` in `tauri.conf.json` and run again.
+2. Make a small visible change in `tools/portal.html` (the `<title>` text) and run `cargo run -p midas-app`.
+   The build script copies it in, so the app shows it without any other step.
+3. Set `"csp": null`, run the app, and press F12 (devtools open in debug builds). Then restore the CSP and
+   look for errors in the Console tab. The CSP is what blocks a page from loading anything it shouldn't.
