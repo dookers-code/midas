@@ -1,0 +1,18 @@
+[package]
+name = "midas-app"
+version = "0.1.0"
+edition = "2021"
+description = "The Midas desktop app: the portal page in a native window, answered by midas-core"
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "midas-app"
+path = "src/main.rs"
+
+# Build dependencies are used by build.rs (run before the app is compiled), not by the app itself.
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
