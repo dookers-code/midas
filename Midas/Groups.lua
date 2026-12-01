@@ -160,3 +160,23 @@ function G.BagItems()
   end
   return ids
 end
+
+-- Tradable items in bags as { id, count } stacks totalled per item (soulbound items skipped).
+function G.BagStacks()
+  local totals, order = {}, {}
+  if not (C_Container and C_Container.GetContainerNumSlots) then return order end
+  for bag = 0, 5 do
+    local slots = C_Container.GetContainerNumSlots(bag) or 0
+    for slot = 1, slots do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID and not info.isBound then
+        if not totals[info.itemID] then
+          totals[info.itemID] = { id = info.itemID, count = 0 }
+          order[#order + 1] = totals[info.itemID]
+        end
+        totals[info.itemID].count = totals[info.itemID].count + (info.stackCount or 1)
+      end
+    end
+  end
+  return order
+end

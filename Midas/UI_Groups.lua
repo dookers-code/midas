@@ -97,6 +97,120 @@ function ns.GroupMenu(anchor, ids, queryText)
   end)
 end
 
+-- Pick specific items out of your bags to add to a group.
+local picker
+local function updatePickerButtons()
+  local n = 0
+  for _ in pairs(picker.sel) do n = n + 1 end
+  picker.add:SetText(("Add selected (%d)"):format(n))
+  picker.add:SetEnabled(n > 0)
+end
+
+local function buildPicker()
+  picker = UI.Box(UIParent, "MidasBagPicker", 0.05, 0.05, 0.07, 0.99)
+  picker:SetFrameStrata("FULLSCREEN_DIALOG")
+  picker:SetSize(460, 460)
+  picker:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+  picker:EnableMouse(true)
+  picker.title = UI.Text(picker, "", "GameFontNormalLarge")
+  picker.title:SetPoint("TOPLEFT", 14, -12)
+  local hint = UI.Text(picker, "Click items to select them. Dimmed items are already in the group.", "GameFontHighlightSmall")
+  hint:SetPoint("TOPLEFT", 14, -38)
+  hint:SetTextColor(0.7, 0.7, 0.7)
+
+  local area = CreateFrame("Frame", nil, picker)
+  area:SetPoint("TOPLEFT", 10, -62)
+  area:SetPoint("BOTTOMRIGHT", -10, 46)
+  picker.list = UI.List(area, {
+    rowHeight = 22, rows = 20,
+    build = function(row)
+      row.mark = row:CreateTexture(nil, "ARTWORK")
+      row.mark:SetSize(14, 14)
+      row.mark:SetPoint("LEFT", 6, 0)
+      row.mark:SetColorTexture(0.3, 1, 0.4, 1)
+      row.box = row:CreateTexture(nil, "BACKGROUND")
+      row.box:SetSize(16, 16)
+      row.box:SetPoint("LEFT", 5, 0)
+      row.box:SetColorTexture(1, 1, 1, 0.15)
+      row.icon = row:CreateTexture(nil, "ARTWORK")
+      row.icon:SetSize(18, 18)
+      row.icon:SetPoint("LEFT", 28, 0)
+      row.text = UI.Text(row, "", "GameFontHighlight")
+      row.text:SetPoint("LEFT", 52, 0)
+      row.text:SetWidth(290)
+      row.count = UI.Text(row, "", "GameFontHighlightSmall")
+      row.count:SetPoint("RIGHT", -20, 0)
+      row:SetScript("OnClick", function(self)
+        local d = self.data
+        if not d or d.have then return end
+        if picker.sel[d.id] then picker.sel[d.id] = nil else picker.sel[d.id] = true end
+        picker.list:Refresh()
+        updatePickerButtons()
+      end)
+      row:SetScript("OnEnter", function(self)
+        if self.data then
+          GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
+          GameTooltip:SetHyperlink("item:" .. self.data.id)
+          GameTooltip:Show()
+        end
+      end)
+      row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end,
+    update = function(row, d)
+      row.data = d
+      row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
+      row.mark:SetShown(picker.sel[d.id] and true or false)
+      row.text:SetText((d.have and "|cff777777" or "") .. d.name .. (d.have and "  (in group)" or ""))
+      row.count:SetText("x" .. d.count)
+      row.icon:SetDesaturated(d.have and true or false)
+    end,
+  })
+
+  picker.all = UI.Button(picker, "Select all", 90, 24, function()
+    for _, d in ipairs(picker.items) do if not d.have then picker.sel[d.id] = true end end
+    picker.list:Refresh(); updatePickerButtons()
+  end)
+  picker.all:SetPoint("BOTTOMLEFT", 12, 12)
+  picker.clear = UI.Button(picker, "Clear", 70, 24, function()
+    picker.sel = {}
+    picker.list:Refresh(); updatePickerButtons()
+  end)
+  picker.clear:SetPoint("LEFT", picker.all, "RIGHT", 6, 0)
+  picker.cancel = UI.Button(picker, "Cancel", 80, 24, function() picker:Hide() end)
+  picker.cancel:SetPoint("BOTTOMRIGHT", -12, 12)
+  picker.add = UI.Button(picker, "Add selected (0)", 140, 24, function()
+    local ids = {}
+    for _, d in ipairs(picker.items) do if picker.sel[d.id] then ids[#ids + 1] = d.id end end
+    local g = picker.group
+    picker:Hide()
+    if g and #ids > 0 then
+      report(("Added %d items from your bags to %s."):format(G.AddItems(g, ids), g.name))
+      ns.OnGroupsChanged()
+    end
+  end)
+  picker.add:SetPoint("RIGHT", picker.cancel, "LEFT", -6, 0)
+  tinsert(UISpecialFrames, "MidasBagPicker")
+  picker:Hide()
+end
+
+local function openBagPicker(g)
+  local items = G.BagStacks()
+  if #items == 0 then return report("No tradable items found in your bags.") end
+  if not picker then buildPicker() end
+  local have = {}
+  for _, e in ipairs(g.entries) do if e.type == "item" then have[e.id] = true end end
+  for _, it in ipairs(items) do
+    it.have = have[it.id]
+    it.name = ns.ItemName(it.id) or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(it.id)) or ("item:" .. it.id)
+  end
+  table.sort(items, function(a, b) return a.name:lower() < b.name:lower() end)
+  picker.items, picker.sel, picker.group = items, {}, g
+  picker.title:SetText("Pick items from your bags: " .. g.name)
+  picker.list:SetData(items)
+  updatePickerButtons()
+  picker:Show()
+end
+
 UI.RegisterPanel("groups", "Groups", function(f)
   panel.actions = {}
 
@@ -156,12 +270,8 @@ UI.RegisterPanel("groups", "Groups", function(f)
     return b
   end
 
-  local bags = actionBtn("Add from bags", 120, nil, function()
-    local g = panel.sel
-    if not g then return end
-    local ids = G.BagItems()
-    report(("Added %d new tradable items from your bags to %s (%d tradable items in bags)."):format(G.AddItems(g, ids), g.name, #ids))
-    refresh()
+  local bags = actionBtn("Pick from bags", 120, nil, function()
+    if panel.sel then openBagPicker(panel.sel) end
   end)
 
   local paste = actionBtn("Paste names", 100, bags, function()
@@ -294,7 +404,7 @@ UI.RegisterPanel("groups", "Groups", function(f)
       end
     end,
   })
-  panel.empty = UI.Text(f, "This group is empty. Add items from your bags, paste names, add a saved search, or use \"Add to group\" on the Prices tab.", "GameFontHighlight")
+  panel.empty = UI.Text(f, "This group is empty. Pick items from your bags, paste names, add a saved search, or use \"Add to group\" on the Prices tab.", "GameFontHighlight")
   panel.empty:SetPoint("TOPLEFT", 250, -154)
   panel.empty:SetWidth(470)
   panel.empty:SetTextColor(0.6, 0.6, 0.6)

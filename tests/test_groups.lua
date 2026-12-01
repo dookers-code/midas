@@ -78,6 +78,15 @@ C_Container = {
 }
 local bag = G.BagItems()
 check("bags: unique, skips bound and empty", #bag == 1 and bag[1] == 10)
+C_Container.GetContainerItemInfo = function(bag, slot)
+  if bag == 0 and slot == 1 then return { itemID = 10, isBound = false, stackCount = 5 } end
+  if bag == 0 and slot == 2 then return { itemID = 99, isBound = true, stackCount = 1 } end
+  if bag == 1 and slot == 1 then return { itemID = 10, isBound = false, stackCount = 15 } end
+  if bag == 1 and slot == 2 then return { itemID = 11, isBound = false } end
+  return nil
+end
+local stacks = G.BagStacks()
+check("bag stacks: totals per item, skips bound", #stacks == 2 and stacks[1].id == 10 and stacks[1].count == 20 and stacks[2].id == 11 and stacks[2].count == 1)
 
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
