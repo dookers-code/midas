@@ -1,0 +1,428 @@
+local _, ns = ...
+local UI = ns.UI
+local G = ns.Groups
+local P = ns.Post
+
+-- Post tab: pick an item from your bags, see the competition, set quantity / price / duration, and post.
+-- Warnings (below vendor price, far below market, ...) show live and also in a confirmation before posting.
+-- The post itself is a protected call: it is the FIRST thing the click handlers do (see Post.Submit).
+local panel = {
+  stacks = {}, view = {}, sel = nil, kind = nil, qty = 1, price = nil, filter = "",
+  durIdx = nil, checkedAt = 0, detectedAt = 0,
+}
+ns.PostPanel = panel   -- exposed for the end-to-end test
+
+local function ahKey()
+  local cur = ns.IsAHOpen() and ns.CurrentAHKey()
+  return cur or MidasDB.activeAH
+end
+
+local function setStatus(text) if panel.status then panel.status:SetText(text or "") end end
+
+local function bagCount(itemID)
+  local n = 0
+  for _, st in ipairs(G.BagStacks()) do if st.id == itemID then n = n + st.count end end
+  return n
+end
+
+---------------------------------------------------------------------------
+-- facts about the selected item
+---------------------------------------------------------------------------
+local function liveListings(id)
+  local key = ahKey()
+  local ls = key and MidasDB.listings and MidasDB.listings[key] and MidasDB.listings[key][id]
+  if ls and ls.l and #ls.l > 0 and ls.t >= panel.checkedAt then return ls end
+  return nil
+end
+
+-- vendor price, market value and cheapest competing price (live if we checked, else from the last scan)
+local function facts()
+  local st = panel.sel
+  if not st then return {} end
+  local info = ns.LookupItem(st.id)[1]
+  local f = { vendor = P.VendorPrice(st.id), mv = info and info.mv or 0 }
+  local ls = liveListings(st.id)
+  if ls then
+    f.lowest, f.live, f.age = ls.l[1].p, true, ls.t
+  elseif info and info.rec and (info.rec.q or 0) > 0 then
+    f.lowest, f.live, f.age = info.rec.m, false, info.rec.t
+  end
+  return f
+end
+
+local function duration()
+  return P.durations[panel.durIdx or 3] or P.durations[#P.durations]
+end
+
+local function deposit()
+  local st = panel.sel
+  if not st or not panel.qty then return nil end
+  local dur = duration().value
+  local ok, d
+  if panel.kind == "commodity" and C_AuctionHouse.CalculateCommodityDeposit then
+    ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, st.id, dur, panel.qty)
+  elseif C_AuctionHouse.CalculateItemDeposit and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+    ok, d = pcall(function() return C_AuctionHouse.CalculateItemDeposit(ItemLocation:CreateFromBagAndSlot(st.bag, st.slot), dur, panel.qty) end)
+  end
+  return (ok and type(d) == "number") and d or nil
+end
+
+local function currentWarnings(f, dep)
+  if not panel.sel or not panel.price then return {} end
+  return P.Warnings({
+    unit = panel.price, qty = panel.qty or 1, vendor = f.vendor, mv = f.mv, lowest = f.lowest,
+    cut = P.AHCut(ahKey()), deposit = dep, lowPct = ns.S("postLowPct"),
+  })
+end
+
+---------------------------------------------------------------------------
+-- refreshing the form
+---------------------------------------------------------------------------
+local function readBoxes()
+  panel.qty = math.floor(tonumber(panel.qtyBox:GetText()) or 0)
+  if panel.qty < 1 then panel.qty = nil end
+  panel.price = P.ParseMoney(panel.priceBox:GetText())
+end
+
+local function refreshForm()
+  if not panel.title then return end
+  local st = panel.sel
+  local busy = P.Busy()
+  if not st then
+    panel.title:SetText("Select an item from your bags")
+    panel.info:SetText("")
+    panel.calc:SetText("")
+    panel.warn:SetText("")
+    panel.postBtn:SetEnabled(false)
+    panel.clist:SetData({})
+    panel.checkBtn:SetEnabled(false)
+    return
+  end
+  local f = facts()
+  local name = ns.ItemName(st.id) or ("item:" .. st.id)
+  panel.title:SetText(("%s  |cff999999x%d in bags|r"):format(name, st.count))
+  local parts = {}
+  parts[#parts + 1] = f.vendor > 0 and ("Vendor " .. ns.Money(f.vendor)) or "|cff999999Not sellable to vendors|r"
+  parts[#parts + 1] = f.mv > 0 and ("Market " .. ns.Money(f.mv)) or "|cff999999No market data|r"
+  if f.lowest then
+    parts[#parts + 1] = ("Lowest %s |cff999999(%s, %s)|r"):format(ns.Money(f.lowest), f.live and "live" or "last scan", ns.Ago(f.age))
+  else
+    parts[#parts + 1] = "|cff999999No competing listings known|r"
+  end
+  panel.info:SetText(table.concat(parts, "   "))
+
+  -- competition list
+  local ls = liveListings(st.id)
+  panel.clist:SetData(ls and ls.l or {}, true)
+  panel.noComp:SetShown(not ls)
+
+  -- cost lines
+  readBoxes()
+  local dep = deposit()
+  local calc = {}
+  if panel.qty and panel.price then
+    local total = panel.qty * panel.price
+    calc[#calc + 1] = ("Listing value  %s"):format(ns.Money(total))
+    calc[#calc + 1] = ("Deposit  %s"):format(dep and ns.Money(dep) or "|cff999999?|r")
+    local net = total * (1 - P.AHCut(ahKey())) - (dep or 0)
+    calc[#calc + 1] = ("If it sells (after %d%% cut)  %s"):format(math.floor(P.AHCut(ahKey()) * 100 + 0.5), ns.Money(math.max(0, net)))
+  elseif not panel.price then
+    calc[#calc + 1] = "|cff999999Enter a price, e.g. 12g 5s or 750c|r"
+  end
+  panel.calc:SetText(table.concat(calc, "\n"))
+
+  local warns = currentWarnings(f, dep)
+  if #warns > 0 then
+    local lines = {}
+    for i, w in ipairs(warns) do lines[i] = "|cffff9900! " .. w .. "|r" end
+    panel.warn:SetText(table.concat(lines, "\n"))
+  else
+    panel.warn:SetText("")
+  end
+
+  for i, b in ipairs(panel.durBtns) do
+    b:SetText(P.durations[i].label)
+    if i == (panel.durIdx or 3) then b:Disable() else b:Enable() end
+  end
+  panel.postBtn:SetEnabled((ns.IsAHOpen() and panel.qty and panel.price and not busy and panel.kind) and true or false)
+  panel.checkBtn:SetEnabled((ns.IsAHOpen() and not ns.Live.IsActive()) and true or false)
+end
+
+local function applySuggestion()
+  local f = facts()
+  local price = P.SuggestPrice(f.lowest, f.mv, ns.S("undercut"))
+  panel.priceBox:SetText(price and P.FormatPlain(price) or "")
+end
+
+---------------------------------------------------------------------------
+-- bag list
+---------------------------------------------------------------------------
+local function loadBags()
+  if not panel.blist then return end
+  local stacks = G.BagStacks()
+  for _, st in ipairs(stacks) do
+    st.name = ns.ItemName(st.id) or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(st.id)) or ("item:" .. st.id)
+  end
+  table.sort(stacks, function(a, b) return a.name:lower() < b.name:lower() end)
+  panel.stacks = stacks
+  local filter = (panel.filter or ""):lower()
+  local view = {}
+  for _, st in ipairs(stacks) do
+    if filter == "" or st.name:lower():find(filter, 1, true) then view[#view + 1] = st end
+  end
+  panel.view = view
+  panel.blist:SetData(view, true)
+  -- keep the selection pointing at a live stack (counts and slots change after posting)
+  if panel.sel then
+    local still
+    for _, st in ipairs(stacks) do if st.id == panel.sel.id then still = st end end
+    panel.sel = still
+    if not still then panel.kind = nil end
+  end
+  panel.bagEmpty:SetShown(#view == 0)
+  refreshForm()
+end
+
+local function checkPrices()
+  local st = panel.sel
+  if not st or not ns.IsAHOpen() or ns.Live.IsActive() then return end
+  panel.checkedAt = time()
+  setStatus("Checking current listings...")
+  ns.Live.Start({ st.id }, "full", { quiet = true, onDone = function()
+    if panel.sel and panel.sel.id == st.id then
+      applySuggestion()
+      setStatus(("Checked %s."):format(ns.Ago(time())))
+      refreshForm()
+    end
+  end })
+end
+
+local function selectStack(st)
+  panel.sel = st
+  panel.kind = P.Kind(st.bag, st.slot, st.id)
+  panel.qty = (panel.kind == "commodity") and st.count or math.min(st.stack or 1, st.count)
+  panel.qtyBox:SetText(tostring(panel.qty))
+  panel.checkedAt = 0
+  P.Reset()
+  applySuggestion()
+  panel.blist:Refresh()
+  refreshForm()
+  checkPrices()
+end
+
+---------------------------------------------------------------------------
+-- posting
+---------------------------------------------------------------------------
+local function buildSpec()
+  local st = panel.sel
+  if not st then return nil end
+  readBoxes()
+  return {
+    kind = panel.kind, bag = st.bag, slot = st.slot, itemID = st.id, name = ns.ItemName(st.id) or ("item " .. st.id),
+    qty = panel.qty, unit = panel.price, duration = duration().value,
+    before = bagCount(st.id), countFn = bagCount,
+  }
+end
+
+-- Click handler for Post. Only plain reads happen before the protected call.
+local function onPostClick()
+  local spec = buildSpec()
+  if not spec then return end
+  local f = facts()
+  local warns = currentWarnings(f, deposit())
+  if #warns > 0 then
+    -- the accept button's click makes the protected call as its first action
+    UI.Confirm({ title = "Check this price before posting", lines = warns, accept = "Post anyway" }, function() P.Submit(spec) end)
+    return
+  end
+  local ok, err = P.Submit(spec)   -- the protected call, first thing after the reads above
+  if not ok and err then setStatus(err) end
+end
+
+---------------------------------------------------------------------------
+-- panel
+---------------------------------------------------------------------------
+UI.RegisterPanel("post", "Post", function(f)
+  -- left: bag items
+  UI.Text(f, "Your bags", "GameFontNormal"):SetPoint("TOPLEFT", 14, -12)
+  local search = UI.EditBox(f, 130, 20)
+  search:SetPoint("TOPLEFT", 90, -10)
+  search:SetScript("OnTextChanged", function(self) panel.filter = self:GetText() or ""; loadBags() end)
+  local reload = UI.Button(f, "Refresh", 60, 20, function() loadBags() end)
+  reload:SetPoint("TOPRIGHT", f, "TOPLEFT", 246, -10)
+
+  local barea = CreateFrame("Frame", nil, f)
+  barea:SetPoint("TOPLEFT", 6, -38)
+  barea:SetPoint("BOTTOMLEFT", 6, 6)
+  barea:SetWidth(240)
+  panel.blist = UI.List(barea, {
+    rowHeight = 22, rows = 24,
+    build = function(row)
+      row.bg = row:CreateTexture(nil, "BACKGROUND")
+      row.bg:SetAllPoints()
+      row.bg:SetColorTexture(0.7, 0.5, 1, 0.22)
+      row.icon = row:CreateTexture(nil, "ARTWORK")
+      row.icon:SetSize(16, 16)
+      row.icon:SetPoint("LEFT", 6, 0)
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(150)
+      row.count = UI.Text(row, "", "GameFontHighlightSmall"); row.count:SetPoint("RIGHT", -2, 0); row.count:SetWidth(50)
+      row.count:SetJustifyH("RIGHT")
+      row:SetScript("OnClick", function(self) if self.stack then selectStack(self.stack) end end)
+      row:SetScript("OnEnter", function(self)
+        if self.stack then
+          GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
+          GameTooltip:SetHyperlink("item:" .. self.stack.id)
+          GameTooltip:Show()
+        end
+      end)
+      row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end,
+    update = function(row, st)
+      row.stack = st
+      row.bg:SetShown(panel.sel and panel.sel.id == st.id)
+      row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(st.id) or 134400)
+      row.name:SetText(st.name)
+      row.count:SetText("x" .. st.count)
+    end,
+  })
+  panel.bagEmpty = UI.Text(f, "No tradable items in your bags.", "GameFontHighlight")
+  panel.bagEmpty:SetPoint("TOPLEFT", 20, -60)
+  panel.bagEmpty:SetTextColor(0.6, 0.6, 0.6)
+
+  -- right: header
+  panel.title = UI.Text(f, "Select an item from your bags", "GameFontNormalLarge")
+  panel.title:SetPoint("TOPLEFT", 258, -12)
+  panel.title:SetWidth(470)
+  panel.info = UI.Text(f, "", "GameFontHighlightSmall")
+  panel.info:SetPoint("TOPLEFT", 258, -38)
+  panel.info:SetWidth(470)
+
+  -- middle column: the competition
+  UI.Text(f, "Cheapest listings now", "GameFontNormal"):SetPoint("TOPLEFT", 258, -64)
+  panel.checkBtn = UI.Button(f, "Check prices", 100, 20, function() checkPrices() end)
+  panel.checkBtn:SetPoint("TOPLEFT", 400, -62)
+  local carea = CreateFrame("Frame", nil, f)
+  carea:SetPoint("TOPLEFT", 254, -86)
+  carea:SetSize(236, 200)
+  panel.clist = UI.List(carea, {
+    rowHeight = 20, rows = 10,
+    build = function(row)
+      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(100)
+      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 108, 0); row.qty:SetWidth(50)
+      row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 160, 0); row.owner:SetWidth(70)
+      row.owner:SetTextColor(0.7, 0.7, 0.7)
+      row:SetScript("OnClick", function(self)   -- click a listing to price just under it
+        if self.listing and panel.sel then
+          local p = P.SuggestPrice(self.listing.p, nil, ns.S("undercut"))
+          panel.priceBox:SetText(p and P.FormatPlain(p) or "")
+        end
+      end)
+    end,
+    update = function(row, l)
+      row.listing = l
+      row.price:SetText(ns.Money(l.p))
+      row.qty:SetText("x" .. tostring(l.q or 1))
+      row.owner:SetText(tostring(l.o or "?"))
+    end,
+  })
+  panel.noComp = UI.Text(f, "Press Check prices (AH must be open).", "GameFontHighlightSmall")
+  panel.noComp:SetPoint("TOPLEFT", 262, -92)
+  panel.noComp:SetTextColor(0.6, 0.6, 0.6)
+
+  -- right column: the form
+  local fx = 504
+  UI.Text(f, "Quantity", "GameFontNormal"):SetPoint("TOPLEFT", fx, -64)
+  panel.qtyBox = UI.EditBox(f, 60, 20)
+  panel.qtyBox:SetPoint("TOPLEFT", fx + 70, -62)
+  panel.qtyBox:SetNumeric(true)
+  panel.qtyBox:SetScript("OnTextChanged", function() refreshForm() end)
+  local allBtn = UI.Button(f, "All", 40, 20, function()
+    if panel.sel and panel.kind == "commodity" then panel.qtyBox:SetText(tostring(panel.sel.count)) end
+  end)
+  allBtn:SetPoint("LEFT", panel.qtyBox, "RIGHT", 8, 0)
+
+  UI.Text(f, "Price each", "GameFontNormal"):SetPoint("TOPLEFT", fx, -94)
+  panel.priceBox = UI.EditBox(f, 110, 20)
+  panel.priceBox:SetPoint("TOPLEFT", fx + 70, -92)
+  panel.priceBox:SetScript("OnTextChanged", function() refreshForm() end)
+
+  local function preset(text, x, fn)
+    local b = UI.Button(f, text, 70, 20, fn)
+    b:SetPoint("TOPLEFT", fx + x, -120)
+    return b
+  end
+  preset("Undercut", 0, function()
+    local fc = facts()
+    local p = P.SuggestPrice(fc.lowest, fc.mv, ns.S("undercut"))
+    if p then panel.priceBox:SetText(P.FormatPlain(p)) end
+  end)
+  preset("Match", 74, function()
+    local fc = facts()
+    if fc.lowest then panel.priceBox:SetText(P.FormatPlain(fc.lowest)) end
+  end)
+  preset("Market", 148, function()
+    local fc = facts()
+    if fc.mv and fc.mv > 0 then panel.priceBox:SetText(P.FormatPlain(fc.mv)) end
+  end)
+
+  UI.Text(f, "Duration", "GameFontNormal"):SetPoint("TOPLEFT", fx, -150)
+  panel.durBtns = {}
+  for i = 1, 3 do
+    local b = UI.Button(f, P.durations[i].label, 70, 20, function()
+      panel.durIdx = i
+      ns.SetS("postDuration", i)
+      refreshForm()
+    end)
+    b:SetPoint("TOPLEFT", fx + (i - 1) * 74, -170)
+    panel.durBtns[i] = b
+  end
+
+  panel.calc = UI.Text(f, "", "GameFontHighlight")
+  panel.calc:SetPoint("TOPLEFT", fx, -204)
+  panel.calc:SetWidth(240)
+  panel.calc:SetSpacing(4)
+  panel.warn = UI.Text(f, "", "GameFontHighlightSmall")
+  panel.warn:SetPoint("TOPLEFT", 258, -296)
+  panel.warn:SetWidth(470)
+  panel.warn:SetSpacing(4)
+
+  panel.postBtn = UI.Button(f, "Post", 150, 28, onPostClick)
+  panel.postBtn:SetPoint("BOTTOMRIGHT", -14, 38)
+  panel.status = UI.Text(f, "", "GameFontHighlight")
+  panel.status:SetPoint("BOTTOMLEFT", 258, 10)
+  panel.status:SetWidth(470)
+
+  P.OnChange = function(st)
+    if st.step == "posting" then
+      setStatus("Posting...")
+    elseif st.step == "done" then
+      setStatus("|cff55ff55" .. (st.message or "Posted.") .. "|r")
+      C_Timer.After(0.6, function()
+        loadBags()
+        if C_AuctionHouse.QueryOwnedAuctions and ns.IsAHOpen() then C_AuctionHouse.QueryOwnedAuctions({}) end
+        if ns.OnGroupsChanged then ns.OnGroupsChanged() end
+      end)
+    elseif st.step == "failed" then
+      setStatus("|cffff5555" .. (st.message or "Post failed.") .. "|r")
+    end
+    refreshForm()
+  end
+  panel.durIdx = ns.S("postDuration")
+end, function()
+  if not P.durationsKnown and C_AuctionHouse.CalculateCommodityDeposit then
+    P.DetectDurations(C_AuctionHouse.CalculateCommodityDeposit)
+  end
+  panel.durIdx = panel.durIdx or ns.S("postDuration")
+  loadBags()
+end)
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("AUCTION_HOUSE_SHOW")
+ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
+
+pcall(ev.RegisterEvent, ev, "BAG_UPDATE_DELAYED")
+ev:SetScript("OnEvent", function(_, event)
+  local p = UI.panels.post
+  if not (p and p.frame and p.frame:IsShown()) then return end
+  if event == "BAG_UPDATE_DELAYED" then loadBags() else C_Timer.After(0.2, refreshForm) end
+end)

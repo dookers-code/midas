@@ -87,6 +87,7 @@ C_Container.GetContainerItemInfo = function(bag, slot)
 end
 local stacks = G.BagStacks()
 check("bag stacks: totals per item, skips bound", #stacks == 2 and stacks[1].id == 10 and stacks[1].count == 20 and stacks[2].id == 11 and stacks[2].count == 1)
+check("bag stacks: first location recorded", stacks[1].bag == 0 and stacks[1].slot == 1 and stacks[1].stack == 5 and stacks[2].bag == 1 and stacks[2].slot == 2)
 
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

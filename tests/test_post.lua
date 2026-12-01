@@ -1,0 +1,160 @@
+-- Run with: lua5.1 tests/test_post.lua   (from the repo root)
+local ns = {}
+local clock, timers = 0, {}
+_G.C_Timer = { After = function(d, fn) timers[#timers + 1] = { at = clock + d, fn = fn } end }
+local function pump(t)
+  while true do
+    local bi, best
+    for i, x in ipairs(timers) do if not best or x.at < best.at then bi, best = i, x end end
+    if not best or best.at > t then break end
+    table.remove(timers, bi); clock = best.at; best.fn()
+  end
+  clock = t
+end
+local frames = {}
+_G.CreateFrame = function()
+  local f = {}
+  f.RegisterEvent = function() end
+  f.SetScript = function(self, n, fn) self.scripts = self.scripts or {}; self.scripts[n] = fn end
+  frames[#frames + 1] = f
+  return f
+end
+_G.MidasDB = {}
+_G.date = os.date
+ns.name = "Midas"
+ns.IsAHOpen = function() return true end
+ns.Money = function(c) return ("%dc"):format(c) end        -- plain, easy to assert on
+ns.AHLabel = function(key) return key:match("([^|]+)$") end
+local calls = {}
+_G.ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) calls[#calls + 1] = "loc:" .. bag .. ":" .. slot; return { bag = bag, slot = slot } end }
+C_AuctionHouse = {
+  PostCommodity = function(loc, dur, qty, unit) calls[#calls + 1] = ("postc:%d:%d:%d:%d:%d"):format(loc.bag, loc.slot, dur, qty, unit) end,
+  PostItem = function(loc, dur, qty, bid, buyout) calls[#calls + 1] = ("posti:%d:%d:%d:%d:%s:%d"):format(loc.bag, loc.slot, dur, qty, tostring(bid), buyout) end,
+}
+assert(loadfile("Midas/Post.lua"))("Midas", ns)
+local P = ns.Post
+local f = frames[#frames]
+local function fire(ev, a, b) f.scripts.OnEvent(f, ev, a, b) end
+
+local passed, failed = 0, 0
+local function check(name, cond) if cond then passed = passed + 1 else failed = failed + 1; print("FAIL: " .. name) end end
+
+-- money parsing / formatting
+check("parse 12g 5s 3c", P.ParseMoney("12g 5s 3c") == 120503)
+check("parse compact 1g50s", P.ParseMoney("1g50s") == 15000)
+check("parse decimal gold", P.ParseMoney("1.5g") == 15000)
+check("parse bare number = gold", P.ParseMoney("5") == 50000)
+check("parse silver and copper", P.ParseMoney("250s") == 25000 and P.ParseMoney("7c") == 7)
+check("parse case/space insensitive", P.ParseMoney("  2G  30S ") == 23000)
+check("parse rejects junk", P.ParseMoney("abc") == nil and P.ParseMoney("5x") == nil and P.ParseMoney("") == nil and P.ParseMoney("g") == nil)
+check("format plain", P.FormatPlain(120503) == "12g 5s 3c" and P.FormatPlain(7) == "7c" and P.FormatPlain(10000) == "1g" and P.FormatPlain(0) == "0c")
+check("format/parse round trip", P.ParseMoney(P.FormatPlain(123456)) == 123456)
+
+-- suggested price
+check("suggest: undercut the lowest", P.SuggestPrice(1000, 900, 5) == 995)
+check("suggest: never below 1", P.SuggestPrice(3, nil, 10) == 1)
+check("suggest: no competition falls back to market", P.SuggestPrice(nil, 850, 5) == 850)
+check("suggest: nothing known", P.SuggestPrice(nil, nil, 1) == nil)
+check("suggest: match when undercut is 0", P.SuggestPrice(1000, nil, 0) == 1000)
+
+-- AH cut
+check("cut: neutral 15%, faction 5%", P.AHCut("6933|1|Neutral") == 0.15 and P.AHCut("6933|1|Alliance") == 0.05)
+
+-- warnings
+local function warn(t) return P.Warnings(t) end
+check("no warnings for a sane price", #warn({ unit = 1000, qty = 5, vendor = 100, mv = 1000, lowest = 1000, cut = 0.05, deposit = 10, lowPct = 30 }) == 0)
+local w = warn({ unit = 50, qty = 5, vendor = 100, mv = 1000, cut = 0.05, lowPct = 30 })
+check("below vendor price warns", w[1] and w[1]:find("Below the vendor price", 1, true))
+w = warn({ unit = 105, qty = 10, vendor = 100, cut = 0.05, deposit = 0 })
+check("above vendor but net of cut below vendor warns", #w == 1 and w[1]:find("auction cut", 1, true) and w[1]:find("less than", 1, true))
+w = warn({ unit = 110, qty = 10, vendor = 100, cut = 0.05, deposit = 0 })
+check("net still above vendor: no cut warning", #w == 0)
+w = warn({ unit = 110, qty = 10, vendor = 100, cut = 0.05, deposit = 80 })
+check("deposit can tip it below vendor", #w == 1 and w[1]:find("and deposit", 1, true))
+w = warn({ unit = 600, qty = 1, vendor = 0, mv = 1000, lowPct = 30 })
+check("way below market warns (40% under)", #w == 1 and w[1]:find("Way below market", 1, true) and w[1]:find("40%", 1, true))
+check("30% under exactly does not warn at threshold edge", #warn({ unit = 700, qty = 1, mv = 1000, lowPct = 30 }) == 0)
+check("low-price warning can be turned off", #warn({ unit = 100, qty = 1, mv = 1000, lowPct = 0 }) == 0)
+w = warn({ unit = 400, qty = 1, mv = 0, lowest = 1000, lowPct = 30 })
+check("under half the cheapest listing warns", #w == 1 and w[1]:find("half", 1, true))
+check("several problems give several warnings", #warn({ unit = 10, qty = 1, vendor = 100, mv = 1000, lowest = 1000, lowPct = 30 }) == 3)
+check("no vendor data, no market data: silent", #warn({ unit = 5, qty = 1 }) == 0)
+
+-- duration detection from deposits
+local function depositFn(ratios) return function(id, d, qty) return math.floor(1000 * ratios[d]) end end
+check("detect 2/8/24 hours (1:4:12)", P.DetectDurations(depositFn({ 1, 4, 12 })) and P.durations[1].label == "2 hours" and P.durations[3].label == "24 hours" and P.durationsKnown)
+P.durationsKnown = false
+check("detect 12/24/48 hours (1:2:4)", P.DetectDurations(depositFn({ 1, 2, 4 })) and P.durations[1].label == "12 hours" and P.durations[3].label == "48 hours")
+P.durations[1].label, P.durations[2].label, P.durations[3].label = "Short", "Medium", "Long"; P.durationsKnown = false
+check("unrecognised ratio leaves generic labels", P.DetectDurations(depositFn({ 1, 3, 5 })) == nil and P.durations[1].label == "Short" and not P.durationsKnown)
+check("errors in the deposit call are survived", P.DetectDurations(function() error("nope") end) == nil)
+check("zero deposits are not trusted", P.DetectDurations(function() return 0 end) == nil)
+
+-- posting: the protected call is the FIRST thing that happens
+local changes = 0
+P.OnChange = function() changes = changes + 1 end
+local snapshot
+C_AuctionHouse.PostCommodity = function(loc, dur, qty, unit)
+  snapshot = { changes = changes, step = P.state.step }
+  calls[#calls + 1] = ("postc:%d:%d:%d:%d:%d"):format(loc.bag, loc.slot, dur, qty, unit)
+end
+calls = {}
+local c0 = changes
+local ok = P.Submit({ kind = "commodity", bag = 0, slot = 3, itemID = 7, name = "Peacebloom", qty = 20, unit = 480, duration = 3 })
+check("commodity post sends the right arguments", ok and calls[#calls] == "postc:0:3:3:20:480")
+check("protected call came before any state/UI update", snapshot and snapshot.changes == c0 and snapshot.step == "idle")
+check("state is 'posting' right after", P.state.step == "posting")
+check("second post refused while busy", select(1, P.Submit({ kind = "commodity", bag = 0, slot = 3, itemID = 7, name = "x", qty = 1, unit = 1, duration = 1 })) == false)
+fire("AUCTION_HOUSE_AUCTION_CREATED")
+check("success event completes the post", P.state.step == "done" and P.state.message:find("Posted 20 x Peacebloom", 1, true))
+pump(clock + 10)
+check("later timer cannot undo a finished post", P.state.step == "done")
+P.Reset()
+
+-- single item post: no bid argument, buyout only
+calls = {}
+P.Submit({ kind = "item", bag = 1, slot = 2, itemID = 9, name = "Sword", qty = 1, unit = 99999, duration = 2 })
+check("item post uses PostItem with nil bid and the buyout", calls[#calls] == "posti:1:2:2:1:nil:99999")
+fire("AUCTION_HOUSE_AUCTION_CREATED"); P.Reset()
+
+-- validation (nothing is sent)
+calls = {}
+check("price must be >= 1", select(1, P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 1, unit = 0, duration = 1 })) == false)
+check("quantity must be >= 1", select(1, P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 0, unit = 5, duration = 1 })) == false)
+check("nothing was sent for invalid input", #calls == 0)
+
+-- failure paths
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Peacebloom", qty = 5, unit = 50, duration = 1 })
+fire("AUCTION_HOUSE_POST_ERROR")
+check("post error reported", P.state.step == "failed")
+P.Reset()
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Peacebloom", qty = 5, unit = 50, duration = 1 })
+fire("ADDON_ACTION_BLOCKED", "Midas", "PostCommodity()")
+check("blocked call fails at once", P.state.step == "failed" and P.state.message:find("blocked", 1, true))
+P.Reset()
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Peacebloom", qty = 5, unit = 50, duration = 1 })
+fire("ADDON_ACTION_BLOCKED", "OtherAddon", "Foo()")
+check("another addon's block is ignored", P.state.step == "posting")
+fire("UI_ERROR_MESSAGE", 1, "Not enough money for the deposit.")
+check("game error text is kept as a notice, post stays pending", P.state.step == "posting" and P.state.notice:find("deposit", 1, true))
+P.Reset()
+
+-- no success event: confirmed by the bag count dropping, else reported as unknown
+local bag = 10
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Peacebloom", qty = 5, unit = 50, duration = 1, before = 10, countFn = function() return bag end })
+bag = 5
+pump(clock + 10)
+check("timeout + items left the bags = posted", P.state.step == "done")
+P.Reset()
+bag = 10
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "Peacebloom", qty = 5, unit = 50, duration = 1, before = 10, countFn = function() return bag end })
+pump(clock + 10)
+check("timeout + bags unchanged = failed with advice", P.state.step == "failed" and P.state.message:find("My auctions", 1, true))
+P.Reset()
+P.Submit({ kind = "commodity", bag = 0, slot = 1, itemID = 1, name = "x", qty = 1, unit = 5, duration = 1 })
+fire("AUCTION_HOUSE_CLOSED")
+check("closing the AH resets a pending post", P.state.step == "idle")
+check("post log is kept", MidasDB.postLog and #MidasDB.postLog > 5)
+
+print(("%d passed, %d failed"):format(passed, failed))
+os.exit(failed == 0 and 0 or 1)

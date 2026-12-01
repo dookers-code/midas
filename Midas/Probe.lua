@@ -4,7 +4,7 @@ local _, ns = ...
 local GLOBALS = {
   "QueryAuctionItems", "GetNumAuctionItems", "GetAuctionItemInfo", "GetOwnerAuctionItems",
   "PostAuction", "StartAuction", "CancelAuction", "ClickAuctionSellItemButton",
-  "GetTradeSkillInfo", "GetNumTradeSkills", "SendMail", "GetInboxItem",
+  "GetTradeSkillInfo", "GetNumTradeSkills", "SendMail", "GetInboxItem", "ItemLocation",
 }
 local NAMESPACES = {
   C_AuctionHouse = { "SendBrowseQuery", "SendSearchQuery", "ReplicateItems", "GetNumReplicateItems",
@@ -46,6 +46,20 @@ function ns.RunProbe()
       r.enums[name] = "missing"
     end
   end
+  -- deposits per duration index for a few items: how the game scales deposit tells what 1/2/3 mean in hours
+  r.deposits = {}
+  if C_AuctionHouse.CalculateCommodityDeposit then
+    for _, id in ipairs({ 4306, 4338, 2447 }) do
+      local row = {}
+      for d = 1, 3 do
+        local ok, v = pcall(C_AuctionHouse.CalculateCommodityDeposit, id, d, 200)
+        row[#row + 1] = ok and tostring(v) or ("error: " .. tostring(v))
+      end
+      r.deposits[tostring(id)] = table.concat(row, " / ")
+    end
+  end
+  r.postDurations = {}
+  for i, d in ipairs(ns.Post and ns.Post.durations or {}) do r.postDurations[i] = d.value .. "=" .. d.label end
   MidasDB.probe = r
   ns.Print(("build %s (%s), project id %s"):format(tostring(r.build[1]), tostring(r.build[2]), tostring(r.project)))
   for k, v in pairs(r.namespaces) do ns.Print(k, v.exists and "present" or "MISSING") end

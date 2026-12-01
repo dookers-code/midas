@@ -1,0 +1,251 @@
+local _, ns = ...
+
+-- Posting: pure helpers (money parsing, suggested price, warnings, duration detection) plus a small state
+-- machine around the protected PostCommodity / PostItem calls.
+-- Protected calls only work as the direct result of a real click, with nothing before them: Submit() is meant
+-- to be called as the FIRST thing a click handler does, and does its own plain-Lua checks, then the call, then
+-- all bookkeeping. (Verified the hard way with the purchase calls.)
+local P = {}
+ns.Post = P
+
+---------------------------------------------------------------------------
+-- money
+---------------------------------------------------------------------------
+-- "12g 5s 3c", "1g50s", "1.5g", "250s", "3g"; a bare number is gold. Returns copper (integer) or nil.
+function P.ParseMoney(text)
+  text = (text or ""):lower():gsub("%s+", "")
+  if text == "" then return nil end
+  if text:match("^%d*%.?%d+$") then return math.floor(tonumber(text) * 10000 + 0.5) end
+  local total, rest, any = 0, text, false
+  while rest ~= "" do
+    local num, unit, tail = rest:match("^(%d*%.?%d+)([gsc])(.*)$")
+    if not num then return nil end
+    local mult = (unit == "g" and 10000) or (unit == "s" and 100) or 1
+    total = total + tonumber(num) * mult
+    rest, any = tail, true
+  end
+  if not any then return nil end
+  return math.floor(total + 0.5)
+end
+
+-- Plain-text money for edit boxes (no colour codes): 123456 -> "12g 34s 56c"
+function P.FormatPlain(copper)
+  if not copper then return "" end
+  copper = math.floor(copper + 0.5)
+  local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+  local out = {}
+  if g > 0 then out[#out + 1] = g .. "g" end
+  if s > 0 then out[#out + 1] = s .. "s" end
+  if c > 0 or #out == 0 then out[#out + 1] = c .. "c" end
+  return table.concat(out, " ")
+end
+
+---------------------------------------------------------------------------
+-- pricing
+---------------------------------------------------------------------------
+-- Price to list at: just under the cheapest competing listing; falls back to market value.
+function P.SuggestPrice(lowest, mv, undercut)
+  undercut = math.max(0, undercut or 0)
+  if lowest and lowest > 0 then return math.max(1, lowest - undercut) end
+  if mv and mv > 0 then return math.max(1, math.floor(mv)) end
+  return nil
+end
+
+-- Auction house cut: 15% at the neutral AHs, 5% at faction AHs (Classic rules; an estimate).
+function P.AHCut(ahKey)
+  local label = ns.AHLabel and ns.AHLabel(ahKey or "") or ""
+  return label == "Neutral" and 0.15 or 0.05
+end
+
+-- spec: unit (price per unit), qty, vendor (vendor sell price per unit), mv, lowest, cut, deposit, lowPct
+-- Returns a list of warning strings (empty = nothing to worry about).
+function P.Warnings(spec)
+  local w = {}
+  local unit, qty = spec.unit or 0, math.max(1, spec.qty or 1)
+  local vendor = spec.vendor or 0
+  if vendor > 0 and unit < vendor then
+    w[#w + 1] = ("Below the vendor price: a vendor pays %s each, you are listing at %s each."):format(ns.Money(vendor), ns.Money(unit))
+  elseif vendor > 0 and spec.cut then
+    local net = unit * qty * (1 - spec.cut) - (spec.deposit or 0)
+    if net < vendor * qty then
+      w[#w + 1] = ("After the %d%% auction cut%s you would net %s, less than the %s a vendor pays for %d."):format(
+        math.floor(spec.cut * 100 + 0.5), (spec.deposit and spec.deposit > 0) and " and deposit" or "",
+        ns.Money(math.max(0, net)), ns.Money(vendor * qty), qty)
+    end
+  end
+  local lowPct = spec.lowPct or 0
+  if lowPct > 0 and spec.mv and spec.mv > 0 and unit < spec.mv * (1 - lowPct / 100) then
+    w[#w + 1] = ("Way below market: %d%% under the market value of %s each."):format(
+      math.floor((1 - unit / spec.mv) * 100 + 0.5), ns.Money(spec.mv))
+  end
+  if spec.lowest and spec.lowest > 0 and unit < spec.lowest * 0.5 then
+    w[#w + 1] = ("Less than half of the cheapest listing right now (%s each)."):format(ns.Money(spec.lowest))
+  end
+  return w
+end
+
+---------------------------------------------------------------------------
+-- item facts
+---------------------------------------------------------------------------
+-- "commodity" (sold by quantity at a unit price) or "item" (a single auction with a buyout).
+-- Uses the game's own classification; falls back to "stackable = commodity" if that is unavailable.
+function P.Kind(bag, slot, itemID)
+  local api = C_AuctionHouse
+  if ItemLocation and ItemLocation.CreateFromBagAndSlot and api and api.GetItemKeyFromItem and api.GetItemCommodityStatus then
+    local ok, status = pcall(function()
+      local key = api.GetItemKeyFromItem(ItemLocation:CreateFromBagAndSlot(bag, slot))
+      return api.GetItemCommodityStatus(key)
+    end)
+    local enum = Enum and Enum.ItemCommodityStatus
+    if ok and enum then
+      if status == enum.Commodity then return "commodity" end
+      if status == enum.Item then return "item" end
+    end
+  end
+  local info = { C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(itemID) }
+  local maxStack = type(info[1]) == "table" and info[1].stackCount or info[8]
+  return (maxStack and maxStack > 1) and "commodity" or "item"
+end
+
+-- What a vendor pays for one of the item, in copper (0 if it can't be sold to a vendor or is unknown).
+function P.VendorPrice(itemID)
+  if not (C_Item and C_Item.GetItemInfo) then return 0 end
+  local info = { C_Item.GetItemInfo(itemID) }
+  local price = type(info[1]) == "table" and info[1].sellPrice or info[11]
+  return tonumber(price) or 0
+end
+
+---------------------------------------------------------------------------
+-- durations
+---------------------------------------------------------------------------
+-- The duration argument is an index (1, 2, 3); what it means in hours differs between rulesets. Work it
+-- out from the deposit the game itself charges: deposits scale with duration (2h:8h:24h is 1:4:12,
+-- 12h:24h:48h is 1:2:4). If that can't be determined the labels stay generic.
+P.durations = { { value = 1, label = "Short" }, { value = 2, label = "Medium" }, { value = 3, label = "Long" } }
+P.durationsKnown = false
+
+function P.DetectDurations(depositFn, sampleItems)
+  for _, id in ipairs(sampleItems or { 4306, 4338, 2589, 2447 }) do
+    local ok1, d1 = pcall(depositFn, id, 1, 200)
+    local ok2, d2 = pcall(depositFn, id, 2, 200)
+    local ok3, d3 = pcall(depositFn, id, 3, 200)
+    if ok1 and ok2 and ok3 and type(d1) == "number" and d1 > 0 and type(d2) == "number" and type(d3) == "number" then
+      local r2, r3 = d2 / d1, d3 / d1
+      local labels
+      if math.abs(r2 - 4) < 0.6 and math.abs(r3 - 12) < 1.8 then labels = { "2 hours", "8 hours", "24 hours" }
+      elseif math.abs(r2 - 2) < 0.3 and math.abs(r3 - 4) < 0.6 then labels = { "12 hours", "24 hours", "48 hours" } end
+      if labels then
+        for i = 1, 3 do P.durations[i].label = labels[i] end
+        P.durationsKnown = true
+        return labels
+      end
+    end
+  end
+  return nil
+end
+
+---------------------------------------------------------------------------
+-- posting (state machine)
+---------------------------------------------------------------------------
+local TIMEOUT = 4
+local state = { step = "idle" }
+P.state = state
+local token = 0
+
+local function log(msg)
+  MidasDB.postLog = MidasDB.postLog or {}
+  table.insert(MidasDB.postLog, (date and date("%H:%M:%S ") or "") .. msg)
+  while #MidasDB.postLog > 40 do table.remove(MidasDB.postLog, 1) end
+end
+
+local function notify() if P.OnChange then P.OnChange(state) end end
+
+local function set(fields)
+  for k in pairs(state) do state[k] = nil end
+  state.step = "idle"
+  for k, v in pairs(fields or {}) do state[k] = v end
+  notify()
+end
+
+function P.Reset() token = token + 1; set({}) end
+function P.Busy() return state.step == "posting" end
+
+local function fail(msg)
+  log("FAILED: " .. msg)
+  token = token + 1
+  set({ step = "failed", message = msg, name = state.name, itemID = state.itemID })
+end
+
+local function done(msg)
+  log("posted: " .. msg)
+  token = token + 1
+  set({ step = "done", message = msg, name = state.name, itemID = state.itemID, qty = state.qty, unit = state.unit })
+end
+
+-- spec: kind ("commodity" | "item"), bag, slot, itemID, name, qty, unit, duration, countFn (optional: current
+-- number of that item in bags, used to confirm the post if the success event never arrives), before (count before)
+function P.Submit(spec)
+  if P.Busy() then return false, "A post is already in progress." end
+  if not ns.IsAHOpen() then return false, "Open the auction house first." end
+  local unit = math.floor(tonumber(spec.unit) or 0)
+  local qty = math.floor(tonumber(spec.qty) or 0)
+  if unit < 1 then return false, "Enter a price of at least 1 copper." end
+  if qty < 1 then return false, "Enter a quantity of at least 1." end
+  if not (ItemLocation and ItemLocation.CreateFromBagAndSlot) then return false, "This client has no ItemLocation support." end
+  local api = C_AuctionHouse
+  if spec.kind == "commodity" and not api.PostCommodity then return false, "This client has no PostCommodity." end
+  if spec.kind ~= "commodity" and not api.PostItem then return false, "This client has no PostItem." end
+
+  token = token + 1
+  local tok = token
+  local loc = ItemLocation:CreateFromBagAndSlot(spec.bag, spec.slot)
+  -- THE PROTECTED CALL: first, before any state or interface changes.
+  if spec.kind == "commodity" then
+    api.PostCommodity(loc, spec.duration, qty, unit)
+  else
+    api.PostItem(loc, spec.duration, qty, nil, unit)
+  end
+  set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
+  log(("post sent: %s x%d at %d (%s, duration %s)"):format(tostring(spec.name), qty, unit, tostring(spec.kind), tostring(spec.duration)))
+  C_Timer.After(TIMEOUT, function()
+    if tok ~= token or state.step ~= "posting" then return end
+    -- no success event: fall back to checking whether the items left the bags
+    if spec.countFn and spec.before and spec.countFn(spec.itemID) < spec.before then
+      done(("Posted %d x %s."):format(qty, spec.name or "item"))
+    else
+      fail("No confirmation from the game. Check My auctions before posting again.")
+    end
+  end)
+  return true
+end
+
+---------------------------------------------------------------------------
+-- server replies
+---------------------------------------------------------------------------
+local f = CreateFrame("Frame")
+for _, ev in ipairs({ "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "UI_ERROR_MESSAGE",
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "AUCTION_HOUSE_CLOSED" }) do
+  pcall(f.RegisterEvent, f, ev)
+end
+f:SetScript("OnEvent", function(_, event, a1, a2)
+  if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+    if state.step == "posting" then
+      done(("Posted %d x %s."):format(state.qty or 0, state.name or "item"))
+    end
+  elseif event == "AUCTION_HOUSE_POST_ERROR" then
+    if state.step == "posting" then fail("The game refused the post. Nothing was posted.") end
+  elseif event == "UI_ERROR_MESSAGE" then
+    local msg = a2 or a1
+    if state.step == "posting" and type(msg) == "string" then
+      state.notice = msg
+      log("error while posting: " .. msg)
+      notify()
+    end
+  elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+    if a1 == (ns.name or "Midas") and state.step == "posting" then
+      fail(("The game blocked this call (%s). Details are in MidasDB.postLog."):format(tostring(a2)))
+    end
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    if P.Busy() then P.Reset() end
+  end
+end)

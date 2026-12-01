@@ -12,6 +12,7 @@ Prices.lua
 Scanner.lua
 LiveSearch.lua
 Shop.lua
+Post.lua
 Tooltip.lua
 Search.lua
 Groups.lua
@@ -20,6 +21,7 @@ UI_Scan.lua
 UI_Prices.lua
 UI_Groups.lua
 UI_Shopping.lua
+UI_Post.lua
 UI_Auctions.lua
 UI_Settings.lua
 UI_AHTab.lua

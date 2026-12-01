@@ -171,7 +171,8 @@ function G.BagStacks()
       local info = C_Container.GetContainerItemInfo(bag, slot)
       if info and info.itemID and not info.isBound then
         if not totals[info.itemID] then
-          totals[info.itemID] = { id = info.itemID, count = 0 }
+          -- bag/slot/stack: where the first stack is (posting needs an item location)
+          totals[info.itemID] = { id = info.itemID, count = 0, bag = bag, slot = slot, stack = info.stackCount or 1 }
           order[#order + 1] = totals[info.itemID]
         end
         totals[info.itemID].count = totals[info.itemID].count + (info.stackCount or 1)

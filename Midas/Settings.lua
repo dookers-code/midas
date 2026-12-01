@@ -6,6 +6,8 @@ ns.defaults = {
   staleHours = 48,   -- scan data older than this is shown dimmed
   tooltip = true,    -- show Midas lines in item tooltips
   enableBuying = true,  -- allow buying from the Shopping tab (two clicks: Buy, then Confirm)
+  postLowPct = 30,   -- warn when a posting price is this many % below market value (0 = off)
+  postDuration = 3,  -- remembered posting duration (1 = shortest)
   priceGuard = 10,   -- % a purchase quote may exceed the listings you saw before Confirm needs Shift (0 = off)
   chatDebug = false, -- print scan progress/debug lines to chat (/midas debug)
 }

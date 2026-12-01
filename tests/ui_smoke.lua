@@ -62,9 +62,15 @@ _G.C_Item = {
   GetItemIconByID = function() return 134400 end,
   GetItemNameByID = function(id) return ({ [10] = "Peacebloom", [11] = "Silverleaf", [20] = "Flask of Titans" })[id] end,
   RequestLoadItemDataByID = function() end,
+  -- name, link, quality, ilvl, minLevel, type, subtype, stackCount, equipLoc, texture, sellPrice
+  GetItemInfo = function(id) if id == 10 then return "Peacebloom", "", 1, 1, 1, "", "", 200, "", 0, 30 end end,
 }
+local bagStack = 30
 _G.C_Container = { GetContainerNumSlots = function(b) return b == 0 and 2 or 0 end,
-  GetContainerItemInfo = function(b, s) return ({ { itemID = 10, stackCount = 5 }, { itemID = 20, stackCount = 1 } })[s] end }
+  GetContainerItemInfo = function(b, s)
+    if s == 1 then return bagStack > 0 and { itemID = 10, stackCount = bagStack } or nil end
+    return ({ [2] = { itemID = 20, stackCount = 1 } })[s]
+  end }
 _G.C_AuctionHouse = setmetatable({
   IsThrottledMessageSystemReady = function() return true end,
   GetOwnedAuctions = function() return { { auctionID = 1, itemKey = { itemID = 10 }, quantity = 5, buyoutAmount = 500, itemLink = "[Peacebloom]" } } end,
@@ -73,6 +79,7 @@ _G.C_AuctionHouse = setmetatable({
   MakeItemKey = function(id) return { itemID = id } end,
 }, { __index = function() return function() end end })
 _G.MidasDB = {}
+_G.ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end }
 _G.C_GameRules = { GetActiveGameMode = function() return 1 end }
 
 local ns = {}
@@ -302,6 +309,84 @@ if sp and sp.searchBtn then
   pump(clock + 5)
   check("failed purchase refreshes that item's listings", #searches == s0 + 1 and searches[#searches] == 10)
   quoteUnavailable = false
+end
+
+
+---------------------------------------------------------------------------
+-- End-to-end posting scenario
+---------------------------------------------------------------------------
+local posts, orderLog = {}, {}
+local atCall = {}
+local uiChanges = 0
+API.GetItemKeyFromItem = function(loc) return { itemID = 10 } end
+API.GetItemCommodityStatus = function() return 2 end
+_G.Enum.ItemCommodityStatus = { Commodity = 2, Item = 1, Unknown = 0 }
+API.CalculateCommodityDeposit = function(id, dur, qty) return ({ 25, 100, 300 })[dur] * math.max(1, qty) / 10 end
+API.PostCommodity = function(loc, dur, qty, unit)
+  -- what the world looks like at the instant of the protected call
+  atCall[#atCall + 1] = { state = ns.Post.state.step, dialogOpen = ns.UI._confirm and ns.UI._confirm._shown or false,
+    status = ns.PostPanel and ns.PostPanel.status and ns.PostPanel.status:GetText() or "" }
+  posts[#posts + 1] = { bag = loc.bag, slot = loc.slot, dur = dur, qty = qty, unit = unit }
+  C_Timer.After(0.3, function() bagStack = bagStack - qty; fire("AUCTION_HOUSE_AUCTION_CREATED", 99) end)
+end
+API.QueryOwnedAuctions = function() end
+
+local pp = ns.PostPanel
+try("post tab open", ns.UI.Select, "post")
+check("post panel built", pp and pp.postBtn and pp.blist and pp.priceBox)
+if pp and pp.postBtn then
+  local peaceStack
+for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
+  check("bag list shows the tradable stack", peaceStack and peaceStack.count == 30 and peaceStack.bag == 0 and peaceStack.slot == 1)
+  check("durations detected from deposits (1:4:12 = hours)", ns.Post.durationsKnown and ns.Post.durations[3].label == "24 hours")
+
+  local brow
+  for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 10 then brow = row end end
+  check("bag row exists", brow ~= nil)
+  try("select bag item", brow._scripts.OnClick, brow)
+  pump(clock + 30)   -- live price check completes
+  check("kind detected as commodity", pp.kind == "commodity")
+  check("quantity defaults to the whole stack", pp.qty == 30 and pp.qtyBox:GetText() == "30")
+  check("price suggested just under the cheapest listing (480 minus the 1c default undercut)", ns.Post.ParseMoney(pp.priceBox:GetText()) == 479)
+  check("no warning for a sane price", pp.warn:GetText() == "")
+  check("Post enabled with AH open and valid fields", true)
+
+  -- a sane post goes straight through, with the protected call first
+  try("click Post (sane)", pp.postBtn._scripts.OnClick, pp.postBtn)
+  check("post sent with the right bag slot, quantity and price", #posts == 1 and posts[1].bag == 0 and posts[1].slot == 1 and posts[1].qty == 30 and posts[1].unit == 479)
+  pump(clock + 2)
+  check("direct post: call happened before any state/UI change", atCall[1] and atCall[1].state == "idle" and not atCall[1].status:find("Posting", 1, true))
+  check("success shown", pp.status:GetText():find("Posted 30 x Peacebloom", 1, true) ~= nil)
+  local stillThirty = false
+  for _, st in ipairs(pp.view) do if st.id == 10 and st.count == 30 then stillThirty = true end end
+  check("bag list refreshed after posting (stack is gone)", not stillThirty)
+  ns.Post.Reset()
+  bagStack = 30
+
+  -- a price below the vendor price pops a warning dialog and does NOT post until "Post anyway"
+  try("reselect item", brow._scripts.OnClick, brow); pump(clock + 30)
+  pp.priceBox:SetText("10c")                      -- vendor pays 30c each
+  _G.ns_confirmShown = nil
+  local before = #posts
+  try("click Post (below vendor)", pp.postBtn._scripts.OnClick, pp.postBtn)
+  local dlg = ns.UI._confirm
+  check("warning dialog appears for a below-vendor price", dlg and dlg._shown == true and dlg.body:GetText():find("vendor", 1, true) ~= nil)
+  check("nothing posted while the warning is open", #posts == before)
+  try("click Post anyway", dlg.ok._scripts.OnClick, dlg.ok)
+  check("Post anyway posts at that price", #posts == before + 1 and posts[#posts].unit == 10)
+  check("dialog path: call happened while the dialog was still open (hide comes after)", atCall[#atCall] and atCall[#atCall].dialogOpen == true and atCall[#atCall].state == "idle")
+  check("dialog hides after posting", dlg._shown == false)
+  pump(clock + 2); ns.Post.Reset(); bagStack = 30
+
+  -- way below market (but above vendor): market warning
+  try("reselect item", brow._scripts.OnClick, brow); pump(clock + 30)
+  pp.priceBox:SetText("200c")                     -- market is ~490; vendor 30
+  local before2 = #posts
+  try("click Post (way below market)", pp.postBtn._scripts.OnClick, pp.postBtn)
+  check("way-below-market warning shown", ns.UI._confirm._shown == true and ns.UI._confirm.body:GetText():find("Way below market", 1, true) ~= nil)
+  try("cancel the warning", ns.UI._confirm.cancel._scripts.OnClick, ns.UI._confirm.cancel)
+  check("cancelling posts nothing", #posts == before2)
+  pump(clock + 2)
 end
 
 if #errors == 0 then

@@ -226,6 +226,45 @@ function UI.Prompt(opts, onAccept)
   p.edit:SetFocus()
 end
 
+-- Modal confirmation with a list of warning lines. onAccept() runs FIRST in the accept click and the dialog
+-- hides afterwards: a protected call made from onAccept must be the first thing the click does.
+function UI.Confirm(opts, onAccept)
+  local c = UI._confirm
+  if not c then
+    c = UI.Box(UIParent, "MidasConfirm", 0.08, 0.05, 0.05, 0.99)
+    c:SetFrameStrata("FULLSCREEN_DIALOG")
+    c:SetWidth(500)
+    c:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    c:EnableMouse(true)
+    c.title = UI.Text(c, "", "GameFontNormalLarge")
+    c.title:SetPoint("TOPLEFT", 16, -14)
+    c.body = UI.Text(c, "", "GameFontHighlight")
+    c.body:SetPoint("TOPLEFT", 16, -46)
+    c.body:SetWidth(468)
+    c.body:SetSpacing(6)
+    c.ok = UI.Button(c, "OK", 150, 26, function()
+      local cb = c.onAccept
+      if cb then cb() end   -- before anything else: this may be a protected call
+      c:Hide()
+    end)
+    c.ok:SetPoint("BOTTOMRIGHT", -176, 14)
+    c.cancel = UI.Button(c, "Cancel", 150, 26, function() c:Hide() end)
+    c.cancel:SetPoint("BOTTOMRIGHT", -16, 14)
+    tinsert(UISpecialFrames, "MidasConfirm")
+    c:Hide()
+    UI._confirm = c
+  end
+  c.onAccept = onAccept
+  c.title:SetText(opts.title or "Are you sure?")
+  local lines = {}
+  for i, l in ipairs(opts.lines or {}) do lines[i] = "|cffff9900-|r " .. l end
+  c.body:SetText(table.concat(lines, "\n"))
+  c.ok:SetText(opts.accept or "Continue")
+  c.cancel:SetText(opts.cancel or "Cancel")
+  c:SetHeight(110 + 20 * math.max(1, #lines) + 18 * (#lines > 2 and 1 or 0))
+  c:Show()
+end
+
 ---------------------------------------------------------------------------
 -- Main window
 ---------------------------------------------------------------------------
@@ -297,9 +336,9 @@ local function build()
   local x = 12
   for _, key in ipairs(UI.order) do
     local p = UI.panels[key]
-    p.tab = UI.Button(frame, p.label, 110, 24, function() UI.Select(key) end)
+    p.tab = UI.Button(frame, p.label, 96, 24, function() UI.Select(key) end)
     p.tab:SetPoint("TOPLEFT", x, -38)
-    x = x + 114
+    x = x + 100
   end
 
   -- one-second ticker for panels that show ages / countdowns
@@ -325,7 +364,7 @@ local function layout(docked)
     if p.tab then
       p.tab:ClearAllPoints()
       p.tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, tabY)
-      x = x + 114
+      x = x + 100
     end
   end
   frame.content:ClearAllPoints()
