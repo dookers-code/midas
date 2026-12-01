@@ -233,10 +233,22 @@ local function fail(msg)
   set({ step = "failed", message = msg, name = state.name, itemID = state.itemID })
 end
 
-local function done(msg)
+-- What a finished post is worth: total if every unit sells, and what is left after the AH cut.
+function P.SaleSummary(qty, unit, cut)
+  local total = qty * unit
+  local net = math.floor(total * (1 - cut))
+  return total, net
+end
+
+local function done()
+  local qty, unit, name = state.qty or 0, state.unit or 0, state.name or "item"
+  local cut = P.AHCut(ns.CurrentAHKey and ns.CurrentAHKey() or "")
+  local total, net = P.SaleSummary(qty, unit, cut)
+  local msg = ("Posted %d x %s at %s each. If all sell: %s (about %s after the %d%% AH cut)."):format(
+    qty, name, ns.Money(unit), ns.Money(total), ns.Money(net), math.floor(cut * 100 + 0.5))
   log("posted: " .. msg)
   token = token + 1
-  set({ step = "done", message = msg, name = state.name, itemID = state.itemID, qty = state.qty, unit = state.unit })
+  set({ step = "done", message = msg, name = name, itemID = state.itemID, qty = qty, unit = unit, total = total, net = net })
 end
 
 -- spec: kind ("commodity" | "item"), bag, slot, itemID, name, qty, unit, duration, countFn (optional: current
@@ -282,7 +294,7 @@ function P.Submit(spec)
   local function check(n)
     if tok ~= token or state.step ~= "posting" then return end
     if spec.countFn and spec.before and spec.countFn(spec.itemID) < spec.before then
-      done(("Posted %d x %s."):format(qty, spec.name or "item"))
+      done()
       return
     end
     if n < polls then
@@ -318,7 +330,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
   if state.step == "posting" and event ~= "UI_ERROR_MESSAGE" then log("event " .. event .. " " .. tostring(a1)) end
   if event == "AUCTION_HOUSE_AUCTION_CREATED" then
     if state.step == "posting" then
-      done(("Posted %d x %s."):format(state.qty or 0, state.name or "item"))
+      done()
     end
   elseif event == "AUCTION_HOUSE_POST_ERROR" then
     if state.step == "posting" then fail("The game refused the post. Nothing was posted.") end

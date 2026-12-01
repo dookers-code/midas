@@ -140,7 +140,7 @@ local function refreshForm()
       kind = panel.kind, bag = panel.sel.bag, slot = panel.sel.slot, itemID = panel.sel.id,
       name = ns.ItemName(panel.sel.id) or ("item " .. panel.sel.id),
       qty = panel.qty, unit = panel.price, duration = duration().value,
-      before = bagCount(panel.sel.id), countFn = bagCount, ready = panel.ahReady,
+      before = bagCount(panel.sel.id), countFn = bagCount, ready = panel.ahReady, deposit = dep,
       loc = (ItemLocation and ItemLocation.CreateFromBagAndSlot) and ItemLocation:CreateFromBagAndSlot(panel.sel.bag, panel.sel.slot) or nil,
     }
   end
@@ -316,7 +316,7 @@ UI.RegisterPanel("post", "Post", function(f)
   panel.clist = UI.List(carea, {
     rowHeight = 20, rows = 10,
     build = function(row)
-      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(100)
+      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(100)
       row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 108, 0); row.qty:SetWidth(50)
       row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 160, 0); row.owner:SetWidth(70)
       row.owner:SetTextColor(0.7, 0.7, 0.7)

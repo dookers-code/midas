@@ -82,14 +82,29 @@ end
 
 function ns.AHLabel(ahKey) return ahKey:match("([^|]+)$") or ahKey end
 
+local COIN = {
+  g = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t",
+  s = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",
+  c = "|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t",
+}
+
+-- 123456 -> "12<gold icon> 34<silver icon> 56<copper icon>", or "12g 34s 56c" in colour when the
+-- "moneyIcons" setting is off. (Edit boxes use ns.Post.FormatPlain instead: icons can't be typed.)
 function ns.Money(c)
   if not c then return "?" end
   c = math.floor(c + 0.5)
   local g, s, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local icons = ns.S and ns.S("moneyIcons")
   local out = {}
-  if g > 0 then out[#out + 1] = g .. "|cffffd100g|r" end
-  if g > 0 or s > 0 then out[#out + 1] = s .. "|cffc0c0c0s|r" end
-  out[#out + 1] = cp .. "|cffeda55fc|r"
+  if icons then
+    if g > 0 then out[#out + 1] = g .. COIN.g end
+    if g > 0 or s > 0 then out[#out + 1] = s .. COIN.s end
+    out[#out + 1] = cp .. COIN.c
+  else
+    if g > 0 then out[#out + 1] = g .. "|cffffd100g|r" end
+    if g > 0 or s > 0 then out[#out + 1] = s .. "|cffc0c0c0s|r" end
+    out[#out + 1] = cp .. "|cffeda55fc|r"
+  end
   return table.concat(out, " ")
 end
 

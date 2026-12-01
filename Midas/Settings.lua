@@ -4,6 +4,7 @@ local _, ns = ...
 ns.defaults = {
   undercut = 1,      -- copper to undercut by when posting (0 = match the lowest price)
   staleHours = 48,   -- scan data older than this is shown dimmed
+  moneyIcons = true,  -- show gold/silver/copper as coin icons (off = g s c letters)
   tooltip = true,    -- show Midas lines in item tooltips
   enableBuying = true,  -- allow buying from the Shopping tab (two clicks: Buy, then Confirm)
   postLowPct = 30,   -- warn when a posting price is this many % below market value (0 = off)

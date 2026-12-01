@@ -63,7 +63,12 @@ load("Midas/Prices.lua")
 check("MV nil for empty", ns.MarketValue({}) == nil)
 check("MV plain average under 3 samples", ns.MarketValue({ 100, 200 }) == 150)
 check("MV drops outliers", math.abs(ns.MarketValue({ 100, 102, 98, 101, 5000, 2 }) - 100.25) < 0.01)
-check("Money format", ns.Money(123456) == "12|cffffd100g|r 34|cffc0c0c0s|r 56|cffeda55fc|r")
+check("Money format (letters when the setting is off/unavailable)", ns.Money(123456) == "12|cffffd100g|r 34|cffc0c0c0s|r 56|cffeda55fc|r")
+ns.S = function(k) return k == "moneyIcons" end
+check("Money format with icons", ns.Money(123456) == "12|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 34|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 56|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t")
+check("Money icons: no gold shows silver and copper only", ns.Money(3456) == "34|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 56|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t")
+check("Money icons: small amount is copper only", ns.Money(7) == "7|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t")
+ns.S = nil
 check("Money small", ns.Money(45) == "45|cffeda55fc|r")
 
 print(("%d passed, %d failed"):format(passed, failed))
