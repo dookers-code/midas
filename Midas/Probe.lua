@@ -10,7 +10,13 @@ local NAMESPACES = {
   C_AuctionHouse = { "SendBrowseQuery", "SendSearchQuery", "ReplicateItems", "GetNumReplicateItems",
     "GetReplicateItemInfo", "PostItem", "PostCommodity", "CancelAuction", "GetOwnedAuctions",
     "GetNumCommoditySearchResults", "GetCommoditySearchResultInfo", "GetItemSearchResultInfo",
-    "GetBrowseResults", "RequestOwnedAuctions" },
+    "GetBrowseResults", "RequestOwnedAuctions",
+    -- needed for live group search / refresh
+    "MakeItemKey", "GetItemKeyInfo", "GetItemKeyFromItem", "GetItemCommodityStatus", "QueryOwnedAuctions",
+    "GetNumItemSearchResults", "HasSearchResults", "RequestMoreCommoditySearchResults", "RequestMoreItemSearchResults",
+    "GetCommoditySearchResultsQuantity", "HasFullCommoditySearchResults", "HasFullItemSearchResults",
+    "IsThrottledMessageSystemReady", "HasFullBrowseResults", "RequestMoreBrowseResults", "HasMoreBrowseResults",
+    "GetNumBidTypes", "GetBidInfo", "GetAvailablePostCount", "CalculateCommodityDeposit", "CalculateItemDeposit" },
   C_TradeSkillUI = { "GetRecipeInfo", "GetRecipeSchematic", "GetAllRecipeIDs", "GetBaseProfessionInfo" },
   C_Container = { "GetContainerItemInfo", "GetContainerNumSlots" },
   C_Item = { "GetItemInfo" },
@@ -25,6 +31,19 @@ function ns.RunProbe()
     local out = { exists = type(t) == "table" }
     for _, fn in ipairs(fns) do out[fn] = (type(t) == "table") and type(t[fn]) or "no-namespace" end
     r.namespaces[nsName] = out
+  end
+  -- enums the live search will rely on
+  r.enums = {}
+  for _, name in ipairs({ "ItemCommodityStatus", "AuctionHouseSortOrder", "AuctionHouseFilter", "AuctionHouseTimeLeftBand" }) do
+    local e = Enum and Enum[name]
+    if type(e) == "table" then
+      local vals = {}
+      for k, v in pairs(e) do vals[#vals + 1] = tostring(k) .. "=" .. tostring(v) end
+      table.sort(vals)
+      r.enums[name] = table.concat(vals, ", ")
+    else
+      r.enums[name] = "missing"
+    end
   end
   MidasDB.probe = r
   ns.Print(("build %s (%s), project id %s"):format(tostring(r.build[1]), tostring(r.build[2]), tostring(r.project)))

@@ -12,9 +12,11 @@ Prices.lua
 Scanner.lua
 Tooltip.lua
 Search.lua
+Groups.lua
 UI.lua
 UI_Scan.lua
 UI_Prices.lua
+UI_Groups.lua
 UI_Auctions.lua
 UI_Settings.lua
 UI_AHTab.lua

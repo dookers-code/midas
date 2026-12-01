@@ -128,6 +128,20 @@ local function subEntries()
   return entries
 end
 
+-- The active filters (dropdowns + search box) written as one query string, for saving to a group.
+local function currentQueryText()
+  local parts = {}
+  local cname, sname
+  for _, r in ipairs(panel.all) do
+    if panel.classID and r.ci.c == panel.classID then cname = r.ci.cn end
+    if panel.subID and r.ci.c == panel.classID and r.ci.s == panel.subID then sname = r.ci.sn end
+  end
+  if cname then parts[#parts + 1] = "c:" .. cname:lower():gsub(" ", "_") end
+  if sname then parts[#parts + 1] = "s:" .. sname:lower():gsub(" ", "_") end
+  if panel.search ~= "" then parts[#parts + 1] = panel.search end
+  return table.concat(parts, " ")
+end
+
 local function clearFilters()
   panel.classID, panel.subID, panel.search = nil, nil, ""
   panel.searchBox:SetText("")
@@ -147,7 +161,7 @@ UI.RegisterPanel("prices", "Prices", function(f)
   end)
   panel.ahBtn:SetPoint("TOPLEFT", 10, -10)
 
-  panel.catBtn = UI.Button(f, "Category: All", 190, 22, function(self)
+  panel.catBtn = UI.Button(f, "Category: All", 150, 22, function(self)
     UI.Menu(self, categoryEntries(), function(v)
       panel.classID = (v ~= "all") and v or nil
       panel.subID = nil
@@ -156,7 +170,7 @@ UI.RegisterPanel("prices", "Prices", function(f)
   end)
   panel.catBtn:SetPoint("LEFT", panel.ahBtn, "RIGHT", 8, 0)
 
-  panel.subBtn = UI.Button(f, "Type: All", 190, 22, function(self)
+  panel.subBtn = UI.Button(f, "Type: All", 150, 22, function(self)
     if not panel.classID then return end
     UI.Menu(self, subEntries(), function(v)
       panel.subID = (v ~= "all") and v or nil
@@ -168,20 +182,29 @@ UI.RegisterPanel("prices", "Prices", function(f)
   local clear = UI.Button(f, "Clear", 60, 22, clearFilters)
   clear:SetPoint("LEFT", panel.subBtn, "RIGHT", 8, 0)
 
+  local addBtn = UI.Button(f, "Add to group", 110, 22, function(self)
+    local ids = {}
+    for _, r in ipairs(panel.data or {}) do ids[#ids + 1] = r.id end
+    if #ids == 0 then return ns.Print("No items match the current filters.") end
+    ns.GroupMenu(self, ids, currentQueryText())
+  end)
+  addBtn:SetPoint("LEFT", clear, "RIGHT", 8, 0)
+
   panel.count = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.count:SetPoint("TOPRIGHT", -16, -14)
+  panel.count:SetPoint("TOPRIGHT", -16, -46)
+  panel.count:SetWidth(250)
   panel.count:SetJustifyH("RIGHT")
 
   -- row 2: search box + syntax hint
   local lbl = UI.Text(f, "Search:", "GameFontNormal")
   lbl:SetPoint("TOPLEFT", 14, -42)
-  panel.searchBox = UI.EditBox(f, 560, 20)
+  panel.searchBox = UI.EditBox(f, 430, 20)
   panel.searchBox:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
   panel.searchBox:SetScript("OnTextChanged", function(self)
     panel.search = self:GetText() or ""
     refresh()
   end)
-  local hint = UI.Text(f, "words match the name   mv>5g  min<50s  qty>100  age<2d  c:herb  s:flask   (g/s/c = gold/silver/copper)", "GameFontHighlightSmall")
+  local hint = UI.Text(f, "words match the name   mv>5g  min<50s  qty>100  age<2d  t:herb  t:flask   (g/s/c = gold/silver/copper)", "GameFontHighlightSmall")
   hint:SetPoint("TOPLEFT", 14, -66)
   hint:SetTextColor(0.6, 0.6, 0.6)
 
@@ -224,6 +247,10 @@ UI.RegisterPanel("prices", "Prices", function(f)
         GameTooltip:Show()
       end)
       row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+      row:SetScript("OnClick", function(self, button)
+        if button == "RightButton" and self.itemID then ns.GroupMenu(self, { self.itemID }, nil) end
+      end)
     end,
     update = function(row, d)
       row.itemID = d.id

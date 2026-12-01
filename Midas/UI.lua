@@ -174,6 +174,58 @@ function UI.Menu(anchor, entries, onPick)
   m:Show()
 end
 
+-- Modal text prompt. opts: title, hint, multiline, text, accept (button label). onAccept(text) is called on OK.
+function UI.Prompt(opts, onAccept)
+  local p = UI._prompt
+  if not p then
+    p = UI.Box(UIParent, "MidasPrompt", 0.05, 0.05, 0.07, 0.99)
+    p:SetFrameStrata("FULLSCREEN_DIALOG")
+    p:SetSize(480, 230)
+    p:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    p:EnableMouse(true)
+    p.title = UI.Text(p, "", "GameFontNormalLarge")
+    p.title:SetPoint("TOPLEFT", 14, -12)
+    p.hint = UI.Text(p, "", "GameFontHighlightSmall")
+    p.hint:SetPoint("TOPLEFT", 14, -38)
+    p.hint:SetWidth(452)
+    p.hint:SetTextColor(0.7, 0.7, 0.7)
+    local boxBg = UI.Box(p, nil, 0.02, 0.02, 0.03, 1)
+    boxBg:SetPoint("TOPLEFT", 14, -72)
+    boxBg:SetPoint("BOTTOMRIGHT", -14, 46)
+    p.boxBg = boxBg
+    p.edit = CreateFrame("EditBox", nil, boxBg)
+    p.edit:SetPoint("TOPLEFT", 6, -6)
+    p.edit:SetPoint("BOTTOMRIGHT", -6, 6)
+    p.edit:SetFontObject("ChatFontNormal")
+    p.edit:SetAutoFocus(false)
+    p.edit:SetScript("OnEscapePressed", function() p:Hide() end)
+    p.ok = UI.Button(p, "OK", 90, 24, function()
+      local text, cb = p.edit:GetText() or "", p.onAccept
+      p:Hide()
+      if cb then cb(text) end
+    end)
+    p.ok:SetPoint("BOTTOMRIGHT", -112, 12)
+    p.cancel = UI.Button(p, "Cancel", 90, 24, function() p:Hide() end)
+    p.cancel:SetPoint("BOTTOMRIGHT", -14, 12)
+    p.edit:SetScript("OnEnterPressed", function(self)
+      if not p.multiline then p.ok:Click() end   -- plain Enter accepts single-line prompts
+    end)
+    p:Hide()
+    UI._prompt = p
+  end
+  p.onAccept = onAccept
+  p.multiline = opts.multiline and true or false
+  p.title:SetText(opts.title or "")
+  p.hint:SetText(opts.hint or "")
+  p.ok:SetText(opts.accept or "OK")
+  p.edit:SetMultiLine(p.multiline)
+  p.edit:SetMaxLetters(p.multiline and 20000 or 200)
+  p.edit:SetText(opts.text or "")
+  p:SetHeight(p.multiline and 260 or 150)
+  p:Show()
+  p.edit:SetFocus()
+end
+
 ---------------------------------------------------------------------------
 -- Main window
 ---------------------------------------------------------------------------

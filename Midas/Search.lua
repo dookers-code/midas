@@ -8,8 +8,9 @@ local _, ns = ...
 --   operators       >  <  >=  <=  =
 --   money           5g  50s  12c  1.5g (no suffix = gold)
 --   age             2h  30m  3d (no suffix = hours)
---   c:herb          category (item class) name contains "herb"
---   s:flask         subcategory (item subclass) name contains "flask"
+--   t:herb          category OR type name contains "herb"  (easiest; use this)
+--   c:trade         category (item class) name contains "trade"  (e.g. Trade Goods, Consumable)
+--   s:flask         type (item subclass) name contains "flask"   (e.g. Herb, Flask, Cloth)
 local Q = {}
 ns.Query = Q
 
@@ -83,8 +84,10 @@ function Q.Parse(text)
     if not handled then
       local cv = w:match("^c:(.+)$") or w:match("^class:(.+)$")
       local sv = w:match("^s:(.+)$") or w:match("^sub:(.+)$")
-      if cv then q.class = cv
-      elseif sv then q.sub = sv
+      local tv = w:match("^t:(.+)$") or w:match("^type:(.+)$")
+      if tv then q.typ = tv:gsub("_", " ")
+      elseif cv then q.class = cv:gsub("_", " ")   -- trade_goods matches "Trade Goods"
+      elseif sv then q.sub = sv:gsub("_", " ")
       else q.terms[#q.terms + 1] = w end
     end
   end
@@ -98,6 +101,7 @@ function Q.Match(row, q, now)
   end
   if q.class and not row.ci.cn:lower():find(q.class, 1, true) then return false end
   if q.sub and not row.ci.sn:lower():find(q.sub, 1, true) then return false end
+  if q.typ and not (row.ci.cn:lower():find(q.typ, 1, true) or row.ci.sn:lower():find(q.typ, 1, true)) then return false end
   if #q.terms > 0 then
     local name = row.name and row.name:lower()
     for _, term in ipairs(q.terms) do
@@ -106,4 +110,18 @@ function Q.Match(row, q, now)
     end
   end
   return true
+end
+
+-- One row per item for an AH, in the shape Q.Match expects. `nameFn(id)` supplies cached names.
+function Q.Rows(ahKey, nameFn)
+  local rows = {}
+  local db = ahKey and MidasDB.prices and MidasDB.prices[ahKey]
+  if not db then return rows end
+  for id, rec in pairs(db) do
+    rows[#rows + 1] = {
+      id = id, name = nameFn and nameFn(id) or nil, ci = Q.ItemClass(id),
+      mv = ns.MarketValue(rec.h) or 0, m = rec.m or 0, q = rec.q or 0, t = rec.t or 0,
+    }
+  end
+  return rows
 end
