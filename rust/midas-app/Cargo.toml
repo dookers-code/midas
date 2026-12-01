@@ -16,3 +16,5 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# Our own library, by path: the app answers the page from the same code the `midas` command uses.
+midas-core = { path = "../midas-core" }

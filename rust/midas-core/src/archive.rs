@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
-use crate::data::{HistPoint, History};
+use crate::data::{HistPoint, History, ScanInfo};
 use crate::prices::ah_label;
 use crate::saved::MidasDb;
 
@@ -152,9 +152,28 @@ pub fn info(con: &Connection) -> rusqlite::Result<ArchiveInfo> {
 /// Read every archived price point into `history`, and mark every archived scan's time so the same scan
 /// waiting in `Midas.lua` isn't counted twice.
 pub fn load_history(con: &Connection, history: &mut History) -> rusqlite::Result<()> {
-    let mut stmt = con.prepare("SELECT time FROM scans")?;
-    for time in stmt.query_map([], |r| r.get::<_, i64>(0))? {
-        history.mark_scan(time?);
+    // One row per scan, with its item count from a *subquery* (a SELECT inside a SELECT).
+    let mut stmt = con.prepare(
+        "SELECT s.time, s.realm, s.rows, s.mode,
+                (SELECT COUNT(*) FROM prices p WHERE p.scan_id = s.id)
+         FROM scans s",
+    )?;
+    let scans = stmt.query_map([], |r| {
+        let realm: Option<String> = r.get(1)?;
+        let mode: Option<String> = r.get(3)?;
+        let n_items: i64 = r.get(4)?;
+        Ok(ScanInfo {
+            time: r.get(0)?,
+            label: ah_label(realm.as_deref().unwrap_or("")).to_string(),
+            key: realm,
+            rows: r.get(2)?,
+            mode: mode.unwrap_or_else(|| "full".into()),
+            archived: true,
+            n_items: n_items as usize,
+        })
+    })?;
+    for scan in scans {
+        history.add_archived_scan(scan?);
     }
 
     let mut stmt = con.prepare(
@@ -294,6 +313,25 @@ mod tests {
         let mut h = History::default();
         load_history(&con, &mut h).unwrap();
         assert!(h.has_scan(300));
+    }
+
+    #[test]
+    fn archived_scans_are_listed_with_their_item_counts() {
+        let mut con = memory_db();
+        let db = db_with(
+            vec![scan(100, "6933|1|Alliance", &[(2447, 50.0), (785, 20.0)])],
+            None,
+        );
+        archive(&mut con, &db).unwrap();
+        let mut h = History::default();
+        load_history(&con, &mut h).unwrap();
+        let s = &h.scans[&100];
+        assert!(s.archived);
+        assert_eq!(
+            (s.n_items, s.rows, s.mode.as_str()),
+            (2, Some(2.0), "quick")
+        );
+        assert_eq!(s.label, "Alliance");
     }
 
     #[test]

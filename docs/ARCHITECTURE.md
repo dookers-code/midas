@@ -84,11 +84,20 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
   same skip-if-time-exists rule, same server-ID fix for old keys). `data::load` mirrors the portal's loading:
   archive history first, then scans still waiting in `Midas.lua` whose time isn't archived; problems become
   warnings, not failures.
+- `portal` ports the rest of the portal's `Data`: `Portal` re-reads `Midas.lua` when a file's mtime changes
+  (`maybe_reload`), and its `Snapshot` answers `state`, `search`, `item`, `groups`, `scans` and `logs` with serde
+  structs whose JSON keys match what `portal.html` reads (`m`, `q`, `t`, `activeAH`...). `plain()` strips log
+  escape codes with the same regexes as Python. `examples/portal_json.rs` prints any view for comparison.
+- `midas-app` (Tauri 2): `tools/portal.html` (copied to `ui/` by `build.rs`) in a native window. Its `api()`
+  calls `window.__TAURI__.core.invoke("<name>", params)` when running in the app (`withGlobalTauri`), else
+  `fetch("/api/<name>")`, so one page serves both. The commands (`state`, `search`, `item`, `groups`, `scans`,
+  `logs`, `reload`) share one `Mutex<Portal>` and are `async` so a slow load never blocks the window thread.
 - `midas-cli`: the `midas` command (`stats`, `search`, `archive`, with clap). Defaults to the Windows game folder
   (`WOW_DIR` overrides) and to `midas.sqlite` at the repo root (`MIDAS_DB` or `--db` override). Only `archive` writes.
 - Its output must match the Python portal. Checked on real data: `midas stats` against `ingest.load_saved`;
   `midas search --tsv` against `Data.search` on 17 queries with `midas.sqlite` on both sides (identical, trends
-  included); `midas archive` against `ingest.archive` filling empty databases (identical rows, context and types).
+  included); `midas archive` against `ingest.archive` filling empty databases (identical rows, context and types);
+  `portal_json` against `Data.state/item/groups/scan_list/logs/search` (identical JSON for 43 items and every view).
 
 ## How the main features work
 

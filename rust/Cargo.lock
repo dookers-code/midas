@@ -1978,6 +1978,7 @@ dependencies = [
 name = "midas-app"
 version = "0.1.0"
 dependencies = [
+ "midas-core",
  "tauri",
  "tauri-build",
 ]
@@ -1995,6 +1996,7 @@ name = "midas-core"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

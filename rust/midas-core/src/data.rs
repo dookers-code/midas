@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use crate::archive::{self, ArchiveInfo};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::{self, Row};
@@ -22,11 +24,32 @@ pub struct HistPoint {
     pub mode: String,
 }
 
+/// One scan as the Scans page lists it: from the archive, or still waiting in `Midas.lua`.
+///
+/// `Serialize` is the other half of serde: it turns the struct *into* JSON (step 2 used `Deserialize`
+/// to read Lua tables). Field names become JSON keys, so these match what `portal.html` reads.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScanInfo {
+    pub time: i64,
+    /// The AH key, exactly as stored.
+    pub key: Option<String>,
+    pub label: String,
+    /// How many rows the game returned.
+    pub rows: Option<f64>,
+    pub mode: String,
+    /// Is it in `midas.sqlite` yet?
+    pub archived: bool,
+    /// How many items it priced.
+    pub n_items: usize,
+}
+
 /// Scan history per item, keyed by (AH label, item). The label is the last part of the AH key
 /// (`Alliance`, `Horde`, `Neutral`), so scans saved under older key formats still line up.
 #[derive(Debug, Default)]
 pub struct History {
     pub points: HashMap<(String, ItemId), Vec<HistPoint>>,
+    /// Every scan by time, archived or not (`BTreeMap`: kept sorted, oldest first).
+    pub scans: BTreeMap<i64, ScanInfo>,
     /// Times of the scans already added, so the same scan is never counted twice.
     seen_scans: HashSet<i64>,
 }
@@ -44,6 +67,18 @@ impl History {
         }
         let label = ah_label(scan.realm.as_deref().unwrap_or("")).to_string();
         let mode = scan.mode.clone().unwrap_or_else(|| "full".to_string());
+        self.scans.insert(
+            scan.time,
+            ScanInfo {
+                time: scan.time,
+                key: scan.realm.clone(),
+                label: label.clone(),
+                rows: scan.rows,
+                mode: mode.clone(),
+                archived: false,
+                n_items: scan.items.len(),
+            },
+        );
         for (&id, item) in &scan.items {
             // `entry(...).or_default()`: get the list for this key, creating an empty one if it's new.
             self.points
@@ -59,9 +94,11 @@ impl History {
         }
     }
 
-    /// Remember that a scan with this time is already in (from the archive), without adding points.
-    pub fn mark_scan(&mut self, time: i64) {
-        self.seen_scans.insert(time);
+    /// Record a scan that is in the archive (its points come separately, through [`History::add_point`]),
+    /// so the same scan waiting in `Midas.lua` isn't counted twice.
+    pub fn add_archived_scan(&mut self, info: ScanInfo) {
+        self.seen_scans.insert(info.time);
+        self.scans.insert(info.time, info);
     }
 
     /// Add a point that came from somewhere else (the SQLite archive).
@@ -137,6 +174,20 @@ pub enum SortKey {
 }
 
 impl SortKey {
+    /// The sort key for a column name as the page sends it (`name`, `m`, `mv`, `q`, `t`, `trend`, `id`).
+    /// Anything else sorts by name, as in the Python portal.
+    pub fn from_column(name: &str) -> SortKey {
+        match name {
+            "m" => SortKey::Min,
+            "mv" => SortKey::Mv,
+            "q" => SortKey::Qty,
+            "t" => SortKey::Seen,
+            "trend" => SortKey::Trend,
+            "id" => SortKey::Id,
+            _ => SortKey::Name, // `_` matches everything not listed above
+        }
+    }
+
     /// The value a row is sorted by (`None` sorts last; only trend can be missing).
     fn value(self, row: &Row) -> Option<f64> {
         match self {
@@ -152,7 +203,7 @@ impl SortKey {
 }
 
 /// The answer to one search.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
     /// The AH that was searched.
     pub ah: Option<String>,
@@ -354,6 +405,14 @@ impl Data {
         keys
     }
 
+    /// The AH to show: `ah` if it has prices, otherwise the first of [`Data::ah_keys`]. `None` with no prices at all.
+    pub fn resolve_ah<'a>(&'a self, ah: Option<&'a str>) -> Option<&'a str> {
+        match ah {
+            Some(k) if self.rows.contains_key(k) => Some(k),
+            _ => self.ah_keys().first().copied(),
+        }
+    }
+
     /// The rows of one AH (empty if unknown).
     pub fn rows(&self, key: &str) -> &[Row] {
         self.rows.get(key).map_or(&[], |v| v.as_slice())
@@ -413,11 +472,7 @@ impl Data {
         limit: usize,
         now: i64,
     ) -> SearchResult {
-        let key = match ah {
-            Some(k) if self.rows.contains_key(k) => Some(k),
-            _ => self.ah_keys().first().copied(),
-        };
-        let Some(key) = key else {
+        let Some(key) = self.resolve_ah(ah) else {
             return SearchResult {
                 ah: None,
                 total: 0,
