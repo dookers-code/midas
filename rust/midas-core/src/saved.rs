@@ -1,0 +1,468 @@
+//! Loading `SavedVariables/Midas.lua`, the file the game writes on `/reload` or logout.
+//!
+//! The file is Lua source (`MidasDB = { ... }`), so instead of writing a parser we run it in a real
+//! Lua interpreter (the `mlua` crate) and then convert the resulting `MidasDB` table into typed Rust
+//! structs with `serde`. This is the Rust version of `load_saved` and `saved_files` in
+//! `tools/ingest.py`. The field layout is documented in `docs/ARCHITECTURE.md` ("Saved data").
+//!
+//! Only the parts the portal uses are loaded. Serde skips every other key in the file
+//! (`lastCtx`, `probe`, `ahFrame`, ...), so new addon fields never break loading.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use mlua::{Lua, LuaOptions, LuaSerdeExt, StdLib, Value};
+use serde::Deserialize;
+
+/// Where the game lives if `WOW_DIR` isn't set.
+pub const DEFAULT_WOW_DIR: &str = r"D:\Blizzard Games\World of Warcraft\_forever_";
+
+/// An item ID as the game uses it (`u32`: an unsigned 32-bit integer, so it can't be negative).
+pub type ItemId = u32;
+
+// ------------------------------------------------------------------------------------------------
+// The data shapes
+//
+// `#[derive(Deserialize)]` makes serde write the code that fills each struct from the Lua table.
+// It matches Lua keys to field names. Where they differ, `#[serde(rename = "...")]` gives the Lua
+// name. `#[serde(default)]` means "if the key is missing, use the empty/zero value", so an old or
+// half-written file still loads.
+// ------------------------------------------------------------------------------------------------
+
+/// The whole `MidasDB` table (the parts we use).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MidasDb {
+    /// Item-name cache: item ID -> name.
+    pub names: HashMap<ItemId, String>,
+    /// Price database: AH key (like `"6933|1|Alliance"`) -> item ID -> record.
+    pub prices: HashMap<String, HashMap<ItemId, PriceRec>>,
+    /// Latest live listings per AH and item.
+    pub listings: HashMap<String, HashMap<ItemId, Listing>>,
+    pub groups: Vec<Group>,
+    /// Recent scan snapshots that `ingest` hasn't archived to SQLite yet.
+    pub scans: Vec<Scan>,
+    #[serde(rename = "lastScan")]
+    pub last_scan: HashMap<String, LastScan>,
+    pub log: Vec<String>,
+    #[serde(rename = "postLog")]
+    pub post_log: Vec<String>,
+    #[serde(rename = "shopLog")]
+    pub shop_log: Vec<String>,
+    /// The AH key that was open last (`Option`: older files don't have it).
+    #[serde(rename = "activeAH")]
+    pub active_ah: Option<String>,
+}
+
+/// One item's entry in the price database. Lua field names are kept short to save space in the
+/// file, so each one is renamed to something readable here.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct PriceRec {
+    /// Latest lowest unit price, in copper.
+    #[serde(rename = "m")]
+    pub min: f64,
+    /// Quantity for sale.
+    #[serde(rename = "q")]
+    pub qty: f64,
+    /// When the item was last seen (Unix seconds).
+    #[serde(rename = "t")]
+    pub seen: i64,
+    /// Recent price samples, oldest first (at most 14, at least 6 hours apart).
+    #[serde(rename = "h")]
+    pub history: Vec<f64>,
+    /// The time of each sample in `history`. Missing in files written before per-sample times existed.
+    #[serde(rename = "ht")]
+    pub history_times: Vec<i64>,
+    /// Time of the newest sample.
+    #[serde(rename = "st")]
+    pub sample_time: Option<i64>,
+}
+
+/// The saved listing ladder for one item (cheapest first). Seller names (`o`) are left out on
+/// purpose: serde simply never reads them, as the tooltip and portal never show them.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct Listing {
+    #[serde(rename = "t")]
+    pub time: i64,
+    /// `"commodity"` or `"item"`.
+    #[serde(rename = "k")]
+    pub kind: Option<String>,
+    #[serde(rename = "l")]
+    pub rows: Vec<ListingRow>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct ListingRow {
+    /// Unit price in copper.
+    #[serde(rename = "p")]
+    pub price: f64,
+    #[serde(rename = "q")]
+    pub qty: f64,
+}
+
+/// A group: specific items plus saved searches.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub name: String,
+    pub created: Option<i64>,
+    pub entries: Vec<GroupEntry>,
+}
+
+/// One line of a group. This is an `enum`: a value that is exactly one of several *variants*, each
+/// with its own data. In Lua the variant is chosen by the `type` field:
+/// `{ type = "item", id = 2447 }` or `{ type = "query", text = "herb mv>5g" }`.
+/// `#[serde(tag = "type")]` tells serde to read that field to pick the variant.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum GroupEntry {
+    /// One specific item.
+    Item { id: ItemId },
+    /// A saved search in the Midas query language. Its items change as prices change.
+    Query { text: String },
+    /// Any type this version doesn't know about, so a newer addon can't break loading.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One scan snapshot.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct Scan {
+    pub time: i64,
+    /// The AH key the scan was taken on.
+    pub realm: Option<String>,
+    /// How many rows the game returned.
+    pub rows: Option<f64>,
+    /// `full`, `quick`, `live-fast`, ...
+    pub mode: Option<String>,
+    pub items: HashMap<ItemId, ScanItem>,
+}
+
+/// One item in a scan. In Lua it is a bare list, `{ min, qty, auctions }`, which is compact but
+/// unreadable. `#[serde(from = "Vec<f64>")]` says "read a list of numbers, then convert it with the
+/// `From` implementation below", so the rest of the code gets named fields.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(from = "Vec<f64>")]
+pub struct ScanItem {
+    pub min: f64,
+    pub qty: Option<f64>,
+    pub auctions: Option<f64>,
+}
+
+// `impl Trait for Type` is how a type gains a *trait*: a named set of abilities. `From<Vec<f64>>`
+// is the standard "can be built from a Vec<f64>" ability; serde uses it via the `from` line above.
+impl From<Vec<f64>> for ScanItem {
+    fn from(v: Vec<f64>) -> Self {
+        ScanItem {
+            // `.get(i)` returns `Option<&f64>` instead of crashing when the list is shorter.
+            min: v.first().copied().unwrap_or(0.0),
+            qty: v.get(1).copied(),
+            auctions: v.get(2).copied(),
+        }
+    }
+}
+
+/// When each kind of scan last ran on one AH.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct LastScan {
+    pub full: Option<i64>,
+    pub quick: Option<i64>,
+    #[serde(rename = "quickRows")]
+    pub quick_rows: Option<f64>,
+}
+
+// ------------------------------------------------------------------------------------------------
+// Errors
+//
+// Rust has no exceptions. A function that can fail returns `Result<T, E>`: either `Ok(value)` or
+// `Err(error)`. Here `E` is our own enum listing everything that can go wrong while loading.
+// ------------------------------------------------------------------------------------------------
+
+/// Why a SavedVariables file couldn't be loaded.
+#[derive(Debug)]
+pub enum LoadError {
+    /// The file couldn't be read (missing, locked, no permission...).
+    Io(PathBuf, std::io::Error),
+    /// The Lua code failed to run, or the table didn't have the expected shape.
+    Lua(PathBuf, mlua::Error),
+    /// The file ran fine but has no `MidasDB` in it.
+    NoMidasDb(PathBuf),
+}
+
+// `Display` is the trait behind `{}` in `println!`: the message a person reads.
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `match` must cover every variant; the compiler complains if one is forgotten.
+        match self {
+            LoadError::Io(path, e) => write!(f, "could not read {}: {e}", path.display()),
+            LoadError::Lua(path, e) => write!(f, "could not load {}: {e}", path.display()),
+            LoadError::NoMidasDb(path) => write!(f, "{} has no MidasDB table", path.display()),
+        }
+    }
+}
+
+// The standard error trait. The empty body accepts its default methods; implementing it lets our
+// error work with Rust's general error-handling tools.
+impl std::error::Error for LoadError {}
+
+// ------------------------------------------------------------------------------------------------
+// Loading
+// ------------------------------------------------------------------------------------------------
+
+/// Load the `MidasDB` table from one SavedVariables file.
+pub fn load_file(path: &Path) -> Result<MidasDb, LoadError> {
+    // `std::fs::read` returns `Result<Vec<u8>, io::Error>`. `map_err` turns its error into our
+    // `LoadError::Io`, and `?` returns early with that error if reading failed.
+    let source = std::fs::read(path).map_err(|e| LoadError::Io(path.to_path_buf(), e))?;
+    parse(&source, path)
+}
+
+/// Run the Lua source of a SavedVariables file and convert its `MidasDB` table.
+/// `path` is only used in error messages. (Split out from `load_file` so tests can pass text.)
+pub fn parse(source: &[u8], path: &Path) -> Result<MidasDb, LoadError> {
+    // A closure that wraps an mlua error with the path, used with `map_err` below.
+    let lua_err = |e: mlua::Error| LoadError::Lua(path.to_path_buf(), e);
+
+    // A Lua with *no* standard libraries: no `os`, no `io`, no `require`. The file is only data,
+    // so it needs nothing, and a damaged or tampered file can't touch the computer.
+    let lua = Lua::new_with(StdLib::NONE, LuaOptions::default()).map_err(lua_err)?;
+    lua.load(source)
+        .set_name(path.display().to_string())
+        .exec()
+        .map_err(lua_err)?;
+
+    let value: Value = lua.globals().get("MidasDB").map_err(lua_err)?;
+    if value.is_nil() {
+        return Err(LoadError::NoMidasDb(path.to_path_buf()));
+    }
+    // `from_value` is serde at work: it walks the Lua table and fills a `MidasDb`.
+    // Rust knows which type to build from the function's return type.
+    lua.from_value(value).map_err(lua_err)
+}
+
+/// The game folder: `WOW_DIR` if set, otherwise [`DEFAULT_WOW_DIR`].
+pub fn wow_dir() -> PathBuf {
+    // `std::env::var` returns a `Result`; `.ok()` turns it into an `Option` (we don't care why it
+    // failed), and `map_or_else` picks the default when there is nothing.
+    std::env::var("WOW_DIR")
+        .ok()
+        .map_or_else(|| PathBuf::from(DEFAULT_WOW_DIR), PathBuf::from)
+}
+
+/// Every account's Midas SavedVariables file: `<wow>/WTF/Account/*/SavedVariables/Midas.lua`,
+/// sorted by path. Missing folders just mean an empty list.
+pub fn saved_files(wow: &Path) -> Vec<PathBuf> {
+    let Ok(accounts) = std::fs::read_dir(wow.join("WTF").join("Account")) else {
+        return Vec::new(); // `let ... else`: if the pattern doesn't match, run this block instead
+    };
+    let mut files: Vec<PathBuf> = accounts
+        .filter_map(|entry| entry.ok()) // skip entries we couldn't read
+        .map(|entry| entry.path().join("SavedVariables").join("Midas.lua"))
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tiny SavedVariables file in the same style the game writes, covering every shape we read.
+    const SAMPLE: &str = r#"
+MidasDB = {
+["names"] = {
+[2447] = "Peacebloom",
+[13510] = "Flask of the Titans",
+},
+["prices"] = {
+["6933|1|Alliance"] = {
+[2447] = {
+["q"] = 300,
+["h"] = {
+50000,
+48000,
+},
+["ht"] = {
+1000,
+30000,
+},
+["m"] = 48000,
+["t"] = 30000,
+["st"] = 30000,
+},
+},
+},
+["listings"] = {
+["6933|1|Alliance"] = {
+[2447] = {
+["t"] = 30000,
+["k"] = "commodity",
+["l"] = {
+{
+["q"] = 33,
+["p"] = 47000,
+["o"] = "Some Seller",
+},
+},
+},
+},
+},
+["groups"] = {
+{
+["created"] = 900,
+["name"] = "Herbs",
+["entries"] = {
+{
+["id"] = 2447,
+["type"] = "item",
+},
+{
+["text"] = "herb mv>5g",
+["type"] = "query",
+},
+{
+["type"] = "somethingNew",
+},
+},
+},
+},
+["scans"] = {
+{
+["time"] = 30000,
+["realm"] = "6933|1|Alliance",
+["mode"] = "quick",
+["rows"] = 2,
+["items"] = {
+[2447] = {
+48000,
+300,
+4,
+},
+[13510] = {
+1100000,
+},
+},
+},
+},
+["lastScan"] = {
+["6933|1|Alliance"] = {
+["quickRows"] = 30301,
+["full"] = 1000,
+["quick"] = 30000,
+},
+},
+["log"] = {
+"00:41:40 event AUCTION_HOUSE_SHOW",
+},
+["activeAH"] = "6933|1|Alliance",
+["probe"] = {
+["anything"] = "ignored",
+},
+}
+"#;
+
+    fn sample() -> MidasDb {
+        // In tests, `.expect(...)` is fine: it crashes with the message if loading failed,
+        // which makes the test fail and shows why.
+        parse(SAMPLE.as_bytes(), Path::new("sample.lua")).expect("sample should load")
+    }
+
+    #[test]
+    fn names_and_active_ah() {
+        let db = sample();
+        assert_eq!(db.names.get(&2447).map(String::as_str), Some("Peacebloom"));
+        assert_eq!(db.active_ah.as_deref(), Some("6933|1|Alliance"));
+        assert_eq!(db.log.len(), 1);
+    }
+
+    #[test]
+    fn price_record_fields() {
+        let db = sample();
+        let rec = &db.prices["6933|1|Alliance"][&2447];
+        assert_eq!(rec.min, 48000.0);
+        assert_eq!(rec.qty, 300.0);
+        assert_eq!(rec.seen, 30000);
+        assert_eq!(rec.history, vec![50000.0, 48000.0]);
+        assert_eq!(rec.history_times, vec![1000, 30000]);
+        assert_eq!(rec.sample_time, Some(30000));
+    }
+
+    #[test]
+    fn listings_without_seller_names() {
+        let db = sample();
+        let l = &db.listings["6933|1|Alliance"][&2447];
+        assert_eq!(l.kind.as_deref(), Some("commodity"));
+        assert_eq!(l.rows.len(), 1);
+        assert_eq!(l.rows[0].price, 47000.0);
+    }
+
+    #[test]
+    fn group_entries_become_enum_variants() {
+        let db = sample();
+        let g = &db.groups[0];
+        assert_eq!(g.name, "Herbs");
+        assert_eq!(
+            g.entries,
+            vec![
+                GroupEntry::Item { id: 2447 },
+                GroupEntry::Query {
+                    text: "herb mv>5g".to_string()
+                },
+                GroupEntry::Unknown,
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_items_get_names_and_short_lists_still_load() {
+        let db = sample();
+        let s = &db.scans[0];
+        assert_eq!(s.mode.as_deref(), Some("quick"));
+        assert_eq!(
+            s.items[&2447],
+            ScanItem {
+                min: 48000.0,
+                qty: Some(300.0),
+                auctions: Some(4.0)
+            }
+        );
+        assert_eq!(s.items[&13510].qty, None);
+        assert_eq!(db.last_scan["6933|1|Alliance"].quick_rows, Some(30301.0));
+    }
+
+    #[test]
+    fn missing_keys_use_defaults() {
+        let db = parse(b"MidasDB = {}", Path::new("empty.lua")).unwrap();
+        assert!(db.prices.is_empty());
+        assert!(db.groups.is_empty());
+        assert_eq!(db.active_ah, None);
+    }
+
+    #[test]
+    fn file_without_midasdb_is_an_error() {
+        let err = parse(b"SomethingElse = {}", Path::new("x.lua")).unwrap_err();
+        // `matches!` checks whether a value fits a pattern.
+        assert!(matches!(err, LoadError::NoMidasDb(_)));
+    }
+
+    #[test]
+    fn lua_cannot_touch_the_computer() {
+        // No `os` library in our sandbox, so this fails instead of running a command.
+        let err = parse(b"os.execute('echo hi')", Path::new("evil.lua")).unwrap_err();
+        assert!(matches!(err, LoadError::Lua(..)));
+    }
+
+    #[test]
+    fn missing_file_is_an_io_error() {
+        let err = load_file(Path::new("definitely/not/here/Midas.lua")).unwrap_err();
+        assert!(matches!(err, LoadError::Io(..)));
+        assert!(err.to_string().starts_with("could not read"));
+    }
+}

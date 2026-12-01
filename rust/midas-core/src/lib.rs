@@ -5,7 +5,9 @@
 //!
 //! Modules so far:
 //! - [`prices`]: market value, trend and AH labels (mirrors `Midas/Prices.lua`)
+//! - [`saved`]: loading `SavedVariables/Midas.lua` into typed structs
 
 // `pub mod prices;` tells the compiler "there is a module called `prices`, its code is in
 // `src/prices.rs`, and other crates may use it" (`pub` = public; everything is private by default).
 pub mod prices;
+pub mod saved;
