@@ -8,16 +8,18 @@ the same search results and market values.
 ```
 rust/
 ├── Cargo.toml          the workspace: lists the crates below
-├── midas-core/         library: price logic, loading Midas.lua, (soon) the query language
+├── midas-core/         library: price logic, loading Midas.lua, the query language, search
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs      the crate root: declares the modules
 │       ├── prices.rs   market value, trend, AH labels + their tests
-│       └── saved.rs    SavedVariables/Midas.lua -> typed structs + their tests
+│       ├── saved.rs    SavedVariables/Midas.lua -> typed structs + their tests
+│       ├── query.rs    the search language: parse `herb mv>5g g:flasks`, match rows
+│       └── data.rs     rows per item, price history, groups, the search itself
 └── midas-cli/          the `midas` command
     └── src/main.rs
 ```
-Coming next: the query language and `midas search "mv>10g"`, then SQLite history, then the Tauri app.
+Coming next: SQLite scan history, then the Tauri app.
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -28,6 +30,8 @@ cargo fmt                                # format all code the standard way
 cargo doc --open                         # build the docs from the /// comments and open them
 cargo run -p midas-cli -- stats          # run the midas command (everything after -- goes to it)
 cargo run -p midas-cli --release -- stats  # same, optimized (slower to build, much faster to run)
+cargo run -p midas-cli --release -- search herb "mv>5g" --sort mv --desc  # quote words with < or >
+cargo run -p midas-cli --release -- search --help                         # every search option
 ```
 The build output goes into `rust/target/` (ignored by git). The first build compiles Lua from C
 source, so it takes a minute; after that only changed code is rebuilt.
@@ -108,3 +112,37 @@ Read `midas-core/src/saved.rs`, then `midas-cli/src/main.rs`. New ideas:
 4. Make `stats` print the 5 most expensive items by market value. Use `midas_core::prices::market_value`
    on each record's `history` and `db.names` for the name (hint: collect into a `Vec`, then
    `sort_by(|a, b| b.1.total_cmp(&a.1))`).
+
+### Lesson 3: methods, strings, `Option` tools, collections, sorting, clap (PR: search language)
+Read `midas-core/src/query.rs`, then `midas-core/src/data.rs`, then the `search` part of `midas-cli/src/main.rs`.
+
+- **Methods with `impl`.** `impl Field { fn parse_value(self, ...) }` attaches functions to a type, called with a
+  dot: `field.parse_value("5g")`. `self` takes the value (fine for small `Copy` types like these enums),
+  `&self` borrows it, `&mut self` borrows it so it can be changed (`History::add_scan`).
+- **Enums without data** (`Field`, `Op`) next to Lesson 2's enums with data. Matching on them turns the Python
+  lookup tables (`FIELDS`, `OPS`) into `match` statements the compiler checks for missing cases.
+- **Strings: bytes vs characters.** A `&str` is UTF-8 bytes. `find` and `split_at` work with byte positions,
+  which is safe here because they come from `find` itself. To count or cut *characters* (`truncate` in
+  main.rs), use `.chars()`. Slicing a string in the middle of a multi-byte letter would panic.
+- **`Option` helpers instead of `if`s.** `.ok()` (Result to Option), `.map()`, `.and_then()`, `.unwrap_or()`,
+  `.then_some()`, `.is_none_or()`, plus `?` inside functions that return `Option`. `parse_filter` reads top
+  to bottom as "each step must succeed, otherwise it's not a filter".
+- **Collections.** `HashSet` (group members), `BTreeMap` (price points kept sorted by time), and the *entry API*:
+  `map.entry(key).or_default().push(x)` means "get the list for this key, creating it if needed".
+- **Sorting.** `sort_by_key` for simple keys, `sort_by` with a comparator returning `Ordering` (`Less`, `Equal`,
+  `Greater`) for the rest. `.reverse()` flips one, `.then()` breaks ties. Floats use `total_cmp`, as in Lesson 1.
+- **Struct update syntax.** `MidasDb { active_ah: ..., ..Default::default() }` sets some fields and fills the rest.
+- **clap and derive macros.** `#[derive(Parser)]` on a struct and `#[derive(Subcommand)]` on an enum describe
+  the command line. clap writes the parsing, the errors and `--help` from them, and the `///` comments become
+  the help text. `impl From<SortArg> for SortKey` keeps clap's types out of the core library, and gives `.into()`.
+
+**Checked against Python:** a script ran 17 queries through both `midas search --tsv` and the Python portal's
+`Data.search` on the real `Midas.lua`. Totals, items, prices, quantities, trends and sort order were identical.
+
+**Try it yourself**
+1. `midas search g:herbs --sort trend` and compare with the Herbs group in the portal or in game.
+2. Add a `name` field so `name=peacebloom` matches the exact name only (hint: a new `Field` variant needs a
+   string value, so the filter's `value` can't stay an `f64`; try an enum for it).
+3. In `money()` (main.rs), show copper too for small gold amounts (`1g 05s 20c`) and see which tests or
+   outputs change.
+4. Add an `--ah` value that doesn't exist (`--ah Horde`) and follow in `Data::search` why you still get results.

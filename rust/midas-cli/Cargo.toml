@@ -12,5 +12,6 @@ name = "midas"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
 # A *path dependency*: our own library from the folder next door, not from crates.io.
 midas-core = { path = "../midas-core" }

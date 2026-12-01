@@ -77,8 +77,13 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
 - `midas-core`: `prices` (ports of `market_value`, `trend`, `ah_label`) and `saved` (loads `Midas.lua` by running
   it in a sandboxed Lua 5.4 with no standard libraries, then converting `MidasDB` to typed structs with serde;
   unknown keys are ignored, missing keys default to empty).
-- `midas-cli`: the `midas` command (`midas stats` so far). Defaults to the Windows game folder; `WOW_DIR` overrides.
-- Its output must match the Python portal. `midas stats` was checked against `ingest.load_saved` on real data.
+- `midas-core` also has `query` (the search language: words, `field op value` filters, `g:` groups; category
+  words are reported, not applied) and `data` (merges accounts like the portal, builds one row per item with market
+  value and 7-day trend, item price points, group resolution, search with the portal's sort rules).
+- `midas-cli`: the `midas` command (`midas stats`, `midas search`, with clap). Defaults to the Windows game folder;
+  `WOW_DIR` overrides.
+- Its output must match the Python portal. `midas stats` was checked against `ingest.load_saved` on real data, and
+  `midas search --tsv` against `Data.search` on 17 queries (identical, with SQLite history left out on both sides).
 
 ## How the main features work
 
