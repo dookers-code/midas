@@ -127,6 +127,7 @@ end
 function ns.StartScan()
   if not ahOpen then return ns.Print("open the auction house first") end
   if scanning then return ns.Print("scan already running") end
+  if ns.Live and ns.Live.IsActive() then return ns.Print("a live group search is running; cancel it first") end
   scanning, processing = true, false
   MidasDB.lastCtx = context()
   local ago = MidasDB.lastFullScan and (time() - MidasDB.lastFullScan)
@@ -229,6 +230,7 @@ end
 function ns.StartQuickScan()
   if not ahOpen then return ns.Print("open the auction house first") end
   if scanning or browse.active then return ns.Print("a scan is already running") end
+  if ns.Live and ns.Live.IsActive() then return ns.Print("a live group search is running; cancel it first") end
   local missing = {}
   for _, fn in ipairs({ "SendBrowseQuery", "GetBrowseResults", "RequestMoreBrowseResults", "IsThrottledMessageSystemReady" }) do
     if type(C_AuctionHouse[fn]) ~= "function" then missing[#missing + 1] = fn end
@@ -274,6 +276,7 @@ frame:SetScript("OnEvent", function(_, event)
   end
 end)
 
+function ns.Context() return context() end
 function ns.CurrentAHKey() return ns.RealmKeyFor(context()) end
 function ns.IsAHOpen() return ahOpen end
 function ns.IsScanning() return scanning or browse.active end

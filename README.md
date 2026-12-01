@@ -15,6 +15,10 @@ plus a small toolchain for keeping scan history outside the game.
 
 Set `WOW_DIR` if the game is not at `/mnt/d/Blizzard Games/World of Warcraft/_forever_`.
 
+## Tests
+`lua5.1 tests/test_search.lua && lua5.1 tests/test_groups.lua && lua5.1 tests/test_live.lua`, and `luac5.1 -p Midas/*.lua`
+for syntax. The tests stub the WoW API; in-game behaviour still has to be checked in the client.
+
 ## Commands
 `/midas` opens the window. Others: `scan`, `quick`, `price <item>`, `ah`, `debug`, `probe`, `ahframe`.
 

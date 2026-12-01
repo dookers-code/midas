@@ -16,6 +16,19 @@ local function addLines(tooltip, itemID)
       ("|cff999999  min / qty / scanned|r"),
       ("%s  |cff999999/ %s / %s|r"):format(ns.Money(rec.m), tostring(rec.q), ns.Ago(rec.t)))
   end
+  -- listings from the last full-mode live search, if recent
+  local shown = false
+  for _, r in ipairs(rows) do
+    local ls = MidasDB.listings and MidasDB.listings[r.key] and MidasDB.listings[r.key][itemID]
+    if ls and ls.l and #ls.l > 0 and (time() - ls.t) <= ns.S("staleHours") * 3600 then
+      if not shown then tooltip:AddLine(" "); shown = true end
+      tooltip:AddLine(("|cffb388ffLive listings|r (%s, %s)"):format(r.label, ns.Ago(ls.t)))
+      for i = 1, math.min(#ls.l, 5) do
+        local l = ls.l[i]
+        tooltip:AddDoubleLine(("  %s x%d"):format(ns.Money(l.p), l.q or 1), "|cff999999" .. tostring(l.o or "?") .. "|r")
+      end
+    end
+  end
   tooltip:Show()  -- resize to fit the new lines
 end
 

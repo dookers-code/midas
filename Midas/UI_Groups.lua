@@ -49,6 +49,11 @@ local function refresh()
   panel.elist:SetData(view, true)
   for _, b in ipairs(panel.actions) do b:SetEnabled(g ~= nil) end
   panel.delete:SetEnabled(g ~= nil)
+  local active = ns.Live.IsActive()
+  panel.liveBtn:SetText(active and "Cancel search" or "Search live")
+  panel.liveBtn:SetEnabled(active or (g ~= nil and ns.IsAHOpen()))
+  panel.modeBtn:SetText(ns.S("liveMode") == "full" and "Mode: Full (every listing)" or "Mode: Fast (price + quantity)")
+  panel.modeBtn:SetEnabled(not active)
   panel.empty:SetShown(g ~= nil and #view == 0)
 end
 
@@ -202,15 +207,51 @@ UI.RegisterPanel("groups", "Groups", function(f)
     end)
   end)
 
+  -- live search controls
+  panel.liveBtn = UI.Button(f, "Search live", 130, 24, function()
+    if ns.Live.IsActive() then ns.Live.Cancel(); ns.OnGroupsChanged(); return end
+    local g = panel.sel
+    if not g then return end
+    if not ns.IsAHOpen() then return report("Open the auction house first.") end
+    local ids = G.Resolve(g, currentRows())
+    if #ids == 0 then return report("This group has no items yet.") end
+    ns.Live.Start(ids, ns.S("liveMode"))
+    ns.OnGroupsChanged()
+  end)
+  panel.liveBtn:SetPoint("TOPLEFT", 246, -68)
+  panel.modeBtn = UI.Button(f, "", 250, 24, function()
+    ns.SetS("liveMode", ns.S("liveMode") == "fast" and "full" or "fast")
+    ns.OnGroupsChanged()
+  end)
+  panel.modeBtn:SetPoint("LEFT", panel.liveBtn, "RIGHT", 8, 0)
+  panel.barBg = f:CreateTexture(nil, "BACKGROUND")
+  panel.barBg:SetPoint("TOPLEFT", 246, -122)
+  panel.barBg:SetSize(470, 8)
+  panel.barBg:SetColorTexture(1, 1, 1, 0.08)
+  panel.bar = CreateFrame("StatusBar", nil, f)
+  panel.bar:SetPoint("TOPLEFT", 246, -122)
+  panel.bar:SetSize(470, 8)
+  panel.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+  panel.bar:SetStatusBarColor(0.7, 0.5, 1, 0.9)
+  panel.bar:SetMinMaxValues(0, 1)
+  panel.bar:Hide()
+  panel.barBg:Hide()
+  ns.Live.OnProgress = function(frac, text, clear)
+    if not panel.bar then return end
+    if clear then panel.bar:Hide(); panel.barBg:Hide(); return end
+    panel.barBg:Show(); panel.bar:Show(); panel.bar:SetValue(frac or 0)
+    if text then panel.status:SetText(text) end
+  end
+
   panel.info = UI.Text(f, "", "GameFontHighlight")
-  panel.info:SetPoint("TOPLEFT", 246, -70)
+  panel.info:SetPoint("TOPLEFT", 246, -98)
   panel.status = UI.Text(f, "", "GameFontHighlightSmall")
   panel.status:SetPoint("BOTTOMLEFT", 246, 8)
   panel.status:SetWidth(480)
   panel.status:SetTextColor(0.7, 0.7, 0.7)
 
   local earea = CreateFrame("Frame", nil, f)
-  earea:SetPoint("TOPLEFT", 240, -94)
+  earea:SetPoint("TOPLEFT", 240, -138)
   earea:SetPoint("BOTTOMRIGHT", -6, 28)
   panel.elist = UI.List(earea, {
     rowHeight = 24, rows = 20,
@@ -254,7 +295,12 @@ UI.RegisterPanel("groups", "Groups", function(f)
     end,
   })
   panel.empty = UI.Text(f, "This group is empty. Add items from your bags, paste names, add a saved search, or use \"Add to group\" on the Prices tab.", "GameFontHighlight")
-  panel.empty:SetPoint("TOPLEFT", 250, -110)
+  panel.empty:SetPoint("TOPLEFT", 250, -154)
   panel.empty:SetWidth(470)
   panel.empty:SetTextColor(0.6, 0.6, 0.6)
 end, function() refresh() end)
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("AUCTION_HOUSE_SHOW")
+ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
+ev:SetScript("OnEvent", function() C_Timer.After(0.2, function() ns.OnGroupsChanged() end) end)

@@ -10,6 +10,7 @@ Settings.lua
 Probe.lua
 Prices.lua
 Scanner.lua
+LiveSearch.lua
 Tooltip.lua
 Search.lua
 Groups.lua

@@ -39,6 +39,11 @@ end
 
 local function applyFilters(all)
   local q = Q.Parse(panel.search)
+  if q.group then   -- g:name restricts to the items a group covers (no such group = no matches)
+    local g = ns.Groups.Get(q.group)
+    q.groupSet = {}
+    if g then for _, id in ipairs(ns.Groups.Resolve(g, all)) do q.groupSet[id] = true end end
+  end
   local now = time()
   local out, unnamed = {}, 0
   for _, r in ipairs(all) do
@@ -204,7 +209,7 @@ UI.RegisterPanel("prices", "Prices", function(f)
     panel.search = self:GetText() or ""
     refresh()
   end)
-  local hint = UI.Text(f, "words match the name   mv>5g  min<50s  qty>100  age<2d  t:herb  t:flask   (g/s/c = gold/silver/copper)", "GameFontHighlightSmall")
+  local hint = UI.Text(f, "words match the name   mv>5g  min<50s  qty>100  age<2d  t:herb  g:mygroup   (g/s/c = gold/silver/copper)", "GameFontHighlightSmall")
   hint:SetPoint("TOPLEFT", 14, -66)
   hint:SetTextColor(0.6, 0.6, 0.6)
 

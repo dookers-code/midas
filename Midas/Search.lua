@@ -8,6 +8,7 @@ local _, ns = ...
 --   operators       >  <  >=  <=  =
 --   money           5g  50s  12c  1.5g (no suffix = gold)
 --   age             2h  30m  3d (no suffix = hours)
+--   g:herbs         only items covered by the group named "herbs" (g:flask_stuff for "flask stuff")
 --   t:herb          category OR type name contains "herb"  (easiest; use this)
 --   c:trade         category (item class) name contains "trade"  (e.g. Trade Goods, Consumable)
 --   s:flask         type (item subclass) name contains "flask"   (e.g. Herb, Flask, Cloth)
@@ -85,7 +86,9 @@ function Q.Parse(text)
       local cv = w:match("^c:(.+)$") or w:match("^class:(.+)$")
       local sv = w:match("^s:(.+)$") or w:match("^sub:(.+)$")
       local tv = w:match("^t:(.+)$") or w:match("^type:(.+)$")
-      if tv then q.typ = tv:gsub("_", " ")
+      local gv = w:match("^g:(.+)$") or w:match("^group:(.+)$")
+      if gv then q.group = gv:gsub("_", " ")
+      elseif tv then q.typ = tv:gsub("_", " ")
       elseif cv then q.class = cv:gsub("_", " ")   -- trade_goods matches "Trade Goods"
       elseif sv then q.sub = sv:gsub("_", " ")
       else q.terms[#q.terms + 1] = w end
@@ -99,6 +102,7 @@ function Q.Match(row, q, now)
   for _, flt in ipairs(q.filters) do
     if not flt.op(flt.f.get(row, now), flt.v) then return false end
   end
+  if q.groupSet and not q.groupSet[row.id] then return false end   -- set by the caller from q.group
   if q.class and not row.ci.cn:lower():find(q.class, 1, true) then return false end
   if q.sub and not row.ci.sn:lower():find(q.sub, 1, true) then return false end
   if q.typ and not (row.ci.cn:lower():find(q.typ, 1, true) or row.ci.sn:lower():find(q.typ, 1, true)) then return false end

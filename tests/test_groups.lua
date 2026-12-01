@@ -51,6 +51,15 @@ check("underscore class match", G.CountMatches("c:trade_goods", rows, now) == 3)
 check("t: matches category or type", G.CountMatches("t:flask", rows, now) == 1 and G.CountMatches("t:trade", rows, now) == 3)
 check("count matches with filter", G.CountMatches("s:herb mv>10g", rows, now) == 1 and G.CountMatches("t:herb mv>10g", rows, now) == 1 and G.CountMatches("c:herb", rows, now) == 0)
 
+-- g: filter token
+local pg = Q.Parse("g:my_group mv>5g peace")
+check("g: token parsed with underscores", pg.group == "my group" and #pg.terms == 1 and #pg.filters == 1)
+local gset = { [10] = true }
+local qg = Q.Parse("g:herbs")
+qg.groupSet = gset
+check("g: restricts to group set", Q.Match(rows[1].id == 10 and rows[1] or rows[2], qg, now) == true)
+check("g: excludes others", Q.Match({ id = 11, name = "x", mv = 0, m = 0, q = 0, t = now, ci = Q.ItemClass(11) }, qg, now) == false)
+
 -- pasted names
 local pid, nf = G.ParseNames("Peacebloom\n20, item:11; [Flask of Titans]\nNotAnItem\n\n  silverleaf  ")
 local ps = {} for _, id in ipairs(pid) do ps[id] = true end

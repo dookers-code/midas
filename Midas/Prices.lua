@@ -56,6 +56,29 @@ function ns.UpdatePrices(ahKey, items, now)
   MidasDB.activeAH = ahKey
 end
 
+-- Live per-listing snapshot for an item (top listings only): MidasDB.listings[ahKey][itemID] = { t, l = { {p, q, o}, ... } }
+function ns.SetListings(ahKey, id, list, now)
+  MidasDB.listings = MidasDB.listings or {}
+  MidasDB.listings[ahKey] = MidasDB.listings[ahKey] or {}
+  MidasDB.listings[ahKey][id] = { t = now, l = list }
+end
+
+-- The item had no listings when searched live: keep its history but show zero quantity.
+function ns.MarkNoListings(ahKey, id, now)
+  local rec = MidasDB.prices and MidasDB.prices[ahKey] and MidasDB.prices[ahKey][id]
+  if rec then rec.q = 0; rec.t = now end
+  if MidasDB.listings and MidasDB.listings[ahKey] then MidasDB.listings[ahKey][id] = nil end
+end
+
+function ns.PruneListings(maxAgeSeconds)
+  local now = time()
+  for _, byItem in pairs(MidasDB.listings or {}) do
+    for id, v in pairs(byItem) do
+      if now - (v.t or 0) > maxAgeSeconds then byItem[id] = nil end
+    end
+  end
+end
+
 function ns.AHLabel(ahKey) return ahKey:match("([^|]+)$") or ahKey end
 
 function ns.Money(c)
