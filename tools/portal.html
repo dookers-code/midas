@@ -226,6 +226,8 @@ async function loadState() {
 ahSel.addEventListener("change", () => { S.ah = ahSel.value; localStorage.setItem("midas.ah", S.ah); render(); });
 document.getElementById("reload").addEventListener("click", async () => { await api("/api/reload"); await loadState(); render(); });
 window.addEventListener("hashchange", render);
+// The desktop app tells the page when the game wrote new data (/reload, logout), so it redraws by itself.
+if (window.__TAURI__) window.__TAURI__.event.listen("data-changed", () => render());
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();

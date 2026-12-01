@@ -36,7 +36,7 @@ python3 tests/test_portal.py
 ```
 Rust (Windows, from `rust/`): `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`.
 
-## The Rust app (planned)
+## The Rust app (`rust/`: plan steps 1 and 2 built, 3 not started)
 The user is learning Rust and wants a native Windows desktop app to replace the browser portal
 (`tools/portal.py` + `tools/portal.html`). Work on it in a Windows clone, built natively, edited in VS Code.
 - **Teach as you go:** the user doesn't know Rust yet. Explain each new concept (ownership, borrowing, `Result`,
