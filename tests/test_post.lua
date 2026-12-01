@@ -114,7 +114,7 @@ P.Reset()
 -- single item post: no bid argument, buyout only
 calls = {}
 P.Submit({ kind = "item", bag = 1, slot = 2, itemID = 9, name = "Sword", qty = 1, unit = 99999, duration = 2 })
-check("item post uses PostItem with nil bid and the buyout", calls[#calls] == "posti:1:2:2:1:nil:99999")
+check("item post sends a starting bid equal to the buyout", calls[#calls] == "posti:1:2:2:1:99999:99999")
 fire("AUCTION_HOUSE_AUCTION_CREATED"); P.Reset()
 
 -- throttle: a busy AH must not receive the post at all
@@ -136,6 +136,10 @@ pump(clock + 10)
 check("timeout message includes the game's error", P.state.step == "failed" and P.state.message:find("That item cannot be auctioned.", 1, true))
 P.Reset()
 C_AuctionHouse.IsThrottledMessageSystemReady = nil
+
+P.Submit({ kind = "item", bag = 1, slot = 2, itemID = 9, name = "Sword", qty = 1, unit = 5000, bid = 4000, duration = 2 })
+check("an explicit bid is honoured", calls[#calls] == "posti:1:2:2:1:4000:5000")
+fire("AUCTION_HOUSE_AUCTION_CREATED"); P.Reset()
 
 -- validation (nothing is sent)
 calls = {}

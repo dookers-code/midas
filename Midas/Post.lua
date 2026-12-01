@@ -205,12 +205,16 @@ function P.Submit(spec)
   local tok = token
   local loc = ItemLocation:CreateFromBagAndSlot(spec.bag, spec.slot)
   -- THE PROTECTED CALL: first, before any state or interface changes.
+  local r1, r2
   if spec.kind == "commodity" then
-    api.PostCommodity(loc, spec.duration, qty, unit)
+    r1, r2 = api.PostCommodity(loc, spec.duration, qty, unit)
   else
-    api.PostItem(loc, spec.duration, qty, nil, unit)
+    -- Single items need a starting bid as well as a buyout on this ruleset (a post with no bid was
+    -- silently ignored). Bid = buyout makes it a plain buy-it-now listing.
+    r1, r2 = api.PostItem(loc, spec.duration, qty, spec.bid or unit, unit)
   end
   set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
+  log(("post call returned: %s, %s"):format(tostring(r1), tostring(r2)))
   log(("post sent: %s (id %s) x%d at %d (%s, bag %s slot %s, duration %s)"):format(tostring(spec.name), tostring(spec.itemID),
     qty, unit, tostring(spec.kind), tostring(spec.bag), tostring(spec.slot), tostring(spec.duration)))
   C_Timer.After(TIMEOUT, function()

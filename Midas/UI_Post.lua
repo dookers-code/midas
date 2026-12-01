@@ -126,6 +126,7 @@ local function refreshForm()
     calc[#calc + 1] = ("Deposit  %s"):format(dep and ns.Money(dep) or "|cff999999?|r")
     local net = total * (1 - P.AHCut(ahKey())) - (dep or 0)
     calc[#calc + 1] = ("If it sells (after %d%% cut)  %s"):format(math.floor(P.AHCut(ahKey()) * 100 + 0.5), ns.Money(math.max(0, net)))
+    if panel.kind == "item" then calc[#calc + 1] = "|cff999999Single item: listed as buy-it-now (bid = buyout)|r" end
   elseif not panel.price then
     calc[#calc + 1] = "|cff999999Enter a price, e.g. 12g 5s or 750c|r"
   end
