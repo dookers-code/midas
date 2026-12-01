@@ -194,7 +194,9 @@ local function evaluateBrowse(tok, w)
   elseif C_AuctionHouse.HasFullBrowseResults() then
     local age = GetTime() - w.sentAt
     if age > 1.0 then
-      record(w.id, nil)   -- complete result list with no match: no listings
+      -- A browse-by-name query that finds nothing is NOT proof the item is sold out (the name match can
+      -- miss), so count it as a failed lookup and leave the stored price data alone.
+      state.stats.failed = state.stats.failed + 1
       advance(tok)
     else                  -- too early to trust an empty list (it could be the previous query's); look again shortly
       w.evalScheduled = true

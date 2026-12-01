@@ -165,25 +165,21 @@ local expect = {}
 local function check(name, cond) if not cond then note("scenario", "FAILED: " .. name) end end
 
 ns.IsAHOpen = function() return true end
-local browseResults = {}
 local API = _G.C_AuctionHouse
-local byName = { Peacebloom = { 10, 480, 300 }, Silverleaf = { 11, 1500, 40 } }
-API.SendBrowseQuery = function(q)
-  C_Timer.After(0.2, function()
-    browseResults = {}
-    local r = byName[q.searchString]
-    if r then browseResults = { { itemKey = { itemID = r[1] }, minPrice = r[2], totalQuantity = r[3] } } end
-    fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-  end)
-end
-API.GetBrowseResults = function() return browseResults end
+local searches, browseCalls, purchases = {}, 0, {}
+local perItem = {
+  [10] = { { unitPrice = 480, quantity = 20, ownerName = "Alice" }, { unitPrice = 500, quantity = 50, ownerName = "Bob" } },
+  [11] = { { unitPrice = 1500, quantity = 40, ownerName = "Carol" } },
+  [20] = {},   -- genuinely sold out
+}
+API.SendBrowseQuery = function() browseCalls = browseCalls + 1 end
 API.SendSearchQuery = function(key)
+  searches[#searches + 1] = key.itemID
   C_Timer.After(0.3, function() fire("COMMODITY_SEARCH_RESULTS_UPDATED", key.itemID) end)
 end
-API.GetNumCommoditySearchResults = function() return 2 end
-API.GetCommoditySearchResultInfo = function(id, i) return ({ { unitPrice = 480, quantity = 20, ownerName = "Alice" }, { unitPrice = 500, quantity = 50, ownerName = "Bob" } })[i] end
-API.GetCommoditySearchResultsQuantity = function() return 320 end
-local purchases = {}
+API.GetNumCommoditySearchResults = function(id) return #(perItem[id] or {}) end
+API.GetCommoditySearchResultInfo = function(id, i) return perItem[id][i] end
+API.GetCommoditySearchResultsQuantity = function(id) local n = 0; for _, l in ipairs(perItem[id] or {}) do n = n + l.quantity end return n end
 API.StartCommoditiesPurchase = function(id, qty)
   purchases[#purchases + 1] = "start:" .. id .. ":" .. qty
   C_Timer.After(0.2, function() fire("COMMODITY_PRICE_UPDATED", 480, 480 * qty) end)
@@ -195,30 +191,46 @@ end
 
 local sp = ns.ShoppingPanel
 try("shopping tab open", ns.UI.Select, "shopping")
-check("shopping panel exposed and built", sp and sp.searchBtn and sp.rlist and sp.llist)
+check("shopping panel exposed and built", sp and sp.searchBtn and sp.llist and sp.ilist)
 if sp and sp.searchBtn then
   sp.source = ns.Groups.Get("Herbs")
   sp.filterBox:SetText("")
   try("click Search", sp.searchBtn._scripts.OnClick, sp.searchBtn)
-  pump(clock + 30)
-  check("search covered the 3 resolved items", #sp.ids == 3)
-  check("results built from fresh data", #sp.data == 3)
-  local first = sp.data[1]
-  check("best deal / available items sort before sold out", first and not first.soldOut)
-  local peace
-  for _, d in ipairs(sp.data) do if d.id == 10 then peace = d end end
-  check("Peacebloom updated from the browse query", peace and peace.m == 480 and peace.q == 300)
+  pump(clock + 60)
+  check("search resolved the 3 group items", #sp.ids == 3)
+  check("search used per-item listing queries, never browse-by-name", #searches == 3 and browseCalls == 0)
+  check("ALL listings from every item appear on the right", #sp.listings == 3)
+  local seen = {}
+  for _, l in ipairs(sp.listings) do seen[l.id] = (seen[l.id] or 0) + 1 end
+  check("right pane holds Peacebloom x2 and Silverleaf x1", seen[10] == 2 and seen[11] == 1 and not seen[20])
+  check("left list = All items + 3 items", #sp.items == 4 and sp.items[1].all and sp.items[1].total == 3)
+  check("sold-out item flagged, items with listings are not", sp.items[4].searched and sp.items[4].count == 0
+    and sp.items[2].count == 2 and sp.items[3].count == 1)
+  local rec = MidasDB.prices["6933|1|Alliance"]
+  check("items with listings keep real quantities (no false sold out)", rec[10].q == 70 and rec[11].q == 40)
+  check("genuinely empty item recorded as sold out", rec[20].q == 0)
 
-  -- select Peacebloom: listings load in full mode
-  for i, row in ipairs(sp.rlist.rows) do
-    if row._shown ~= false and row.itemID == 10 then try("select item row", row._scripts.OnClick, row) end
-  end
+  -- clicking an item filters the right pane and does NOT search again
+  local before = #searches
+  local itemRow
+  for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.id == 10 then itemRow = row end end
+  check("item row exists", itemRow ~= nil)
+  if itemRow then try("click item row", itemRow._scripts.OnClick, itemRow) end
   pump(clock + 30)
-  local ls = MidasDB.listings["6933|1|Alliance"] and MidasDB.listings["6933|1|Alliance"][10]
-  check("listings loaded with commodity kind", ls and ls.k == "commodity" and #ls.l == 2 and ls.l[1].o == "Alice")
-  check("listing list shows 2 rows", #sp.llist.data == 2)
+  check("clicking an item filters to its 2 listings", #sp.listings == 2 and sp.listings[1].id == 10)
+  check("clicking an item did not trigger a search", #searches == before)
+  check("clicking All restores every listing", (function()
+    local allRow
+    for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.all then allRow = row end end
+    if allRow then try("click all row", allRow._scripts.OnClick, allRow) end
+    return #sp.listings == 3 and #searches == before
+  end)())
 
-  -- buy 5: Buy -> quote -> Confirm -> success
+  -- select a Peacebloom listing, buy 5: Buy -> quote -> Confirm -> success
+  local lrow
+  for _, row in ipairs(sp.llist.rows) do local d = rawget(row, "listing"); if d and d.id == 10 and not lrow then lrow = row end end
+  if lrow then try("click listing row", lrow._scripts.OnClick, lrow) end
+  check("listing selected", sp.selListing and sp.selListing.id == 10)
   sp.qtyBox:SetText("5")
   try("click Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
   check("Buy only requested a quote", #purchases == 1 and purchases[1] == "start:10:5")
@@ -229,7 +241,9 @@ if sp and sp.searchBtn then
   pump(clock + 1)
   check("confirm bought exactly the quoted amount", purchases[2] == "confirm:10:5")
   check("success message shown", sp.buyText:GetText():find("Bought 5 x Peacebloom", 1, true) ~= nil)
-  pump(clock + 5)   -- listings reload after a purchase
+  local before2 = #searches
+  pump(clock + 5)   -- after a purchase only the bought item is re-fetched
+  check("after buying, only that item is refreshed", #searches == before2 + 1 and searches[#searches] == 10)
 end
 
 if #errors == 0 then

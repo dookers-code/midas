@@ -93,10 +93,10 @@ check("active after start", L.IsActive())
 pump(30)
 check("fast: finished", not L.IsActive())
 check("fast: found item stored", MidasDB.prices.ah1[1] and MidasDB.prices.ah1[1].m == 480 and MidasDB.prices.ah1[1].q == 321)
-check("fast: sold-out item keeps price, qty 0", MidasDB.prices.ah1[2].m == 100 and MidasDB.prices.ah1[2].q == 0)
+check("fast: no browse match leaves stored data alone (not marked sold out)", MidasDB.prices.ah1[2].m == 100 and MidasDB.prices.ah1[2].q == 5)
 check("fast: unnamed item skipped, not queried", #sentQueries == 2 and sentQueries[1] == "Peacebloom" and sentQueries[2] == "Silverleaf")
 local last = printed[#printed]
-check("fast: summary line", last:find("1 updated, 1 sold out, 1 skipped", 1, true) and last:find("0 failed", 1, true))
+check("fast: summary line", last:find("1 updated, 0 sold out, 1 skipped", 1, true) and last:find("1 failed", 1, true))
 local snap = MidasDB.scans and MidasDB.scans[#MidasDB.scans]
 check("fast: scan snapshot saved for ingest", snap and snap.mode == "live-fast" and snap.items[1][1] == 480)
 

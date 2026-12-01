@@ -3,58 +3,93 @@ local UI = ns.UI
 local G = ns.Groups
 local Q = ns.Query
 
--- Shopping tab: pick a group (or type a search), pull fresh prices for those items from the open auction
--- house, then select an item to see its listings and buy. Purchases always go through Shop's confirm step.
+-- Shopping tab. Pick a group (or type a filter) and press Search: every item is searched live on the open
+-- auction house and ALL their listings appear on the right, best deals first. Clicking an item on the left
+-- only filters that list; it never searches again. Buying always goes through Shop's two-step confirm.
 local MAX_ITEMS = 100
 
-local panel = { source = nil, ids = {}, sel = nil, sort = "pct", desc = false, selListing = nil, data = {} }
-
+local panel = {
+  source = nil, ids = {}, selItem = nil, selListing = nil,
+  sort = "pct", desc = false, startedAt = 0, listings = {}, items = {},
+}
 ns.ShoppingPanel = panel   -- exposed for the end-to-end test
 
 local function ahKey()
   local cur = ns.IsAHOpen() and ns.CurrentAHKey()
-  if cur and MidasDB.prices and MidasDB.prices[cur] then return cur end
-  return cur or MidasDB.activeAH
+  if cur then return cur end
+  return MidasDB.activeAH
 end
 
 local function setStatus(text) if panel.status then panel.status:SetText(text or "") end end
 
----------------------------------------------------------------------------
--- results (left)
----------------------------------------------------------------------------
-local function buildResultRows()
-  local rows = {}
+-- Listings fetched since the current search started (older persisted ones are not shown as if they were live).
+local function liveListings(id)
   local key = ahKey()
-  local db = key and MidasDB.prices and MidasDB.prices[key]
-  if not db then return rows end
+  local ls = key and MidasDB.listings and MidasDB.listings[key] and MidasDB.listings[key][id]
+  if ls and ls.l and ls.t >= panel.startedAt then return ls end
+  return nil
+end
+
+---------------------------------------------------------------------------
+-- data for the two lists
+---------------------------------------------------------------------------
+local function buildListingRows()
+  local rows = {}
   for _, id in ipairs(panel.ids) do
-    local rec = db[id]
-    if rec then
-      local mv = ns.MarketValue(rec.h) or 0
-      local soldOut = (rec.q or 0) == 0
-      rows[#rows + 1] = {
-        id = id, name = ns.ItemName(id), m = rec.m or 0, q = rec.q or 0, mv = mv, t = rec.t or 0,
-        pct = (mv > 0 and not soldOut) and (rec.m / mv) or (soldOut and 9e9 or 9e8), soldOut = soldOut,
-      }
+    if not panel.selItem or panel.selItem == id then
+      local ls = liveListings(id)
+      if ls then
+        local name = ns.ItemName(id)
+        local info = ns.LookupItem(id)[1]
+        local mv = info and info.mv or 0
+        for _, l in ipairs(ls.l) do
+          rows[#rows + 1] = {
+            id = id, name = name, p = l.p, q = l.q or 1, o = l.o, a = l.a, kind = ls.k,
+            mv = mv, pct = (mv > 0) and (l.p / mv) or 9e8,
+          }
+        end
+      end
     end
   end
   local k, desc = panel.sort, panel.desc
   table.sort(rows, function(a, b)
-    if a.soldOut ~= b.soldOut then return not a.soldOut end    -- sold-out items always last
     local x, y
     if k == "name" then x, y = (a.name or ""):lower(), (b.name or ""):lower() else x, y = a[k], b[k] end
-    if x == y then return a.id < b.id end
+    if x == y then
+      if a.p ~= b.p then return a.p < b.p end
+      return a.id < b.id
+    end
     if desc then return x > y end
     return x < y
   end)
   return rows
 end
 
-local function refreshResults(keepOffset)
-  if not panel.rlist then return end
-  panel.data = buildResultRows()
-  panel.rlist:SetData(panel.data, keepOffset)
-  panel.empty:SetShown(#panel.data == 0)
+local function buildItemRows()
+  local rows = { { all = true } }
+  local key = ahKey()
+  local db = key and MidasDB.prices and MidasDB.prices[key]
+  for _, id in ipairs(panel.ids) do
+    local ls = liveListings(id)
+    local rec = db and db[id]
+    rows[#rows + 1] = {
+      id = id, name = ns.ItemName(id),
+      searched = ls ~= nil or (rec and (rec.q or 0) == 0 and (rec.t or 0) >= panel.startedAt) or false,
+      lowest = ls and ls.l[1] and ls.l[1].p or nil, count = ls and #ls.l or 0,
+    }
+  end
+  return rows
+end
+
+local function refreshLists(keepOffset)
+  if not panel.llist then return end
+  panel.listings = buildListingRows()
+  panel.items = buildItemRows()
+  panel.items[1].total = #panel.listings
+  panel.llist:SetData(panel.listings, keepOffset)
+  panel.ilist:SetData(panel.items, true)
+  panel.empty:SetShown(#panel.ids == 0)
+  panel.noListings:SetShown(#panel.ids > 0 and #panel.listings == 0 and not ns.Live.IsActive())
 end
 
 local function setSort(k)
@@ -62,49 +97,62 @@ local function setSort(k)
     panel.desc = not panel.desc
   else
     panel.sort = k
-    panel.desc = (k == "q")   -- name / price / vs-market / age start ascending; quantity starts with the most
+    panel.desc = (k == "q")
   end
-  refreshResults()
+  refreshLists()
 end
 
 ---------------------------------------------------------------------------
--- listings and purchase (right)
+-- buying
 ---------------------------------------------------------------------------
-local function currentListings()
-  local key, id = ahKey(), panel.sel
-  local ls = key and id and MidasDB.listings and MidasDB.listings[key] and MidasDB.listings[key][id]
-  return ls
+local function selectedItemId()
+  if panel.selListing then return panel.selListing.id end
+  return panel.selItem
 end
 
 local function refreshBuy()
   if not panel.buyBtn then return end
   local st = ns.Shop.state
   local step = st.step
-  local ls = currentListings()
-  local canBuy = ns.IsAHOpen() and panel.sel and ls and ls.l and #ls.l > 0 and not ns.Live.IsActive()
+  local id = selectedItemId()
+  local ls = id and liveListings(id)
+  local isCommodity = ls and ls.k == "commodity"
+  local canBuy = ns.IsAHOpen() and ls and #ls.l > 0 and not ns.Live.IsActive()
+  if canBuy and not isCommodity and not panel.selListing then canBuy = false end   -- single auctions need a chosen row
 
   panel.confirmBtn:SetShown(step == "confirm")
   panel.cancelBtn:SetShown(step == "confirm" or step == "done" or step == "failed")
   panel.cancelBtn:SetText(step == "confirm" and "Cancel" or "OK")
-  panel.confirmBtn:SetEnabled(step == "confirm")
+  panel.qtyBox:SetShown(isCommodity and true or false)
+  panel.qtyLabel:SetShown(isCommodity and true or false)
+  panel.buyBtn:SetText(isCommodity and "Buy" or "Buy this listing")
+  panel.buyBtn:SetEnabled((canBuy and (step == "idle" or step == "done" or step == "failed")) and true or false)
 
-  local qtyMode = ls and ls.k == "commodity"
-  panel.qtyBox:SetShown(qtyMode and true or false)
-  panel.qtyLabel:SetShown(qtyMode and true or false)
-  panel.buyBtn:SetText(qtyMode and "Buy" or "Buy selected listing")
-  panel.buyBtn:SetEnabled(canBuy and (step == "idle" or step == "done" or step == "failed") and true or false)
+  if id then
+    local name = ns.ItemName(id) or ("item:" .. id)
+    local l = panel.selListing
+    if isCommodity then
+      panel.sel:SetText(("|cffffd100%s|r  |cff999999buys from the lowest price upward|r"):format(name))
+    elseif l then
+      panel.sel:SetText(("|cffffd100%s|r  %s from %s"):format(name, ns.Money(l.p), tostring(l.o or "?")))
+    else
+      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
+    end
+  else
+    panel.sel:SetText("|cff999999Click a listing, or an item on the left, to buy.|r")
+  end
 
   if step == "quoting" then
     panel.buyText:SetText("Getting a price quote...")
   elseif step == "confirm" then
+    local info = st.id and ns.LookupItem(st.id)[1]
+    local mv = info and info.mv
     local mvTxt = ""
-    local mv = st.id and ns.LookupItem(st.id)[1] and ns.LookupItem(st.id)[1].mv
     if mv and mv > 0 and st.qty and st.qty > 0 and st.total then
-      mvTxt = ("  (%d%% of market value)"):format(math.floor(st.total / (mv * st.qty) * 100 + 0.5))
+      mvTxt = ("  (%d%% of market)"):format(math.floor(st.total / (mv * st.qty) * 100 + 0.5))
     end
-    panel.buyText:SetText(("%sConfirm: %d x %s for %s  (%s each)%s"):format(
-      st.priceChanged and "|cffff5555Price changed!|r  " or "", st.qty or 1, st.name or "item",
-      ns.Money(st.total), ns.Money(st.unit), mvTxt))
+    panel.buyText:SetText(("%sConfirm: %d x %s for %s%s"):format(
+      st.priceChanged and "|cffff5555Price changed!|r  " or "", st.qty or 1, st.name or "item", ns.Money(st.total), mvTxt))
   elseif step == "buying" then
     panel.buyText:SetText("Buying...")
   elseif step == "done" then
@@ -116,62 +164,12 @@ local function refreshBuy()
   end
 end
 
-local function refreshDetail()
-  if not panel.llist then return end
-  local id = panel.sel
-  if not id then
-    panel.dtitle:SetText("Select an item")
-    panel.llist:SetData({})
-    panel.lempty:SetText("Pick an item on the left to see its listings.")
-    panel.lempty:Show()
-    return refreshBuy()
-  end
-  local info = ns.LookupItem(id)[1]
-  local name = ns.ItemName(id) or ("item:" .. id)
-  panel.dtitle:SetText(name .. (info and info.mv and info.mv > 0 and ("  |cff999999MV " .. ns.Money(info.mv) .. "|r") or ""))
-  local ls = currentListings()
-  if ls and ls.l and #ls.l > 0 then
-    panel.lempty:Hide()
-    local rows = {}
-    for i, l in ipairs(ls.l) do rows[i] = l end
-    panel.llist:SetData(rows, true)
-    panel.dsub:SetText(("%d listings  |cff999999loaded %s|r"):format(#rows, ns.Ago(ls.t)))
-  else
-    panel.llist:SetData({})
-    panel.dsub:SetText("")
-    panel.lempty:SetText(ns.IsAHOpen() and (ns.Live.IsActive() and "Loading..." or "No listings loaded.") or "Open the auction house to load listings.")
-    panel.lempty:Show()
-  end
-  refreshBuy()
-end
-
-local function loadListings(id)
-  if not id then return end
-  if not ns.IsAHOpen() then return refreshDetail() end
-  if ns.Live.IsActive() then panel.pendingLoad = id; return refreshDetail() end
-  panel.pendingLoad = nil
-  panel.detailLoading = true   -- keeps a single-item load from taking over the status line and bar
-  ns.Live.Start({ id }, "full", { quiet = true, onDone = function()
-    panel.detailLoading = false
-    refreshDetail()
-    if panel.pendingLoad then loadListings(panel.pendingLoad) end
-  end })
-  refreshDetail()
-end
-
-local function selectItem(id)
-  panel.sel, panel.selListing = id, nil
-  if ns.Shop.state.step ~= "confirm" and ns.Shop.state.step ~= "buying" then ns.Shop.Reset() end
-  refreshResults(true)
-  loadListings(id)
-end
-
 ---------------------------------------------------------------------------
 -- searching
 ---------------------------------------------------------------------------
 local function sourceLabel()
   if panel.source then return "Group: " .. panel.source.name end
-  return "Any item (use search box)"
+  return "Any item (use filter)"
 end
 
 local function resolveIds()
@@ -180,7 +178,7 @@ local function resolveIds()
   local text = (panel.filterBox:GetText() or ""):match("^%s*(.-)%s*$")
   local now = time()
   local q = Q.Parse(text)
-  if q.group then   -- g:name works here too
+  if q.group then   -- g:name works in the filter too
     local g = G.Get(q.group)
     q.groupSet = {}
     if g then for _, id in ipairs(G.Resolve(g, rows)) do q.groupSet[id] = true end end
@@ -194,33 +192,10 @@ local function resolveIds()
       elseif byId[id] and Q.Match(byId[id], q, now) then ids[#ids + 1] = id end
     end
   else
-    if text == "" then return nil, "Choose a group, or type a search such as  t:herb mv>5g  or  flask." end
+    if text == "" then return nil, "Choose a group, or type a filter such as  t:herb mv>5g  or  flask." end
     for _, r in ipairs(rows) do if Q.Match(r, q, now) then ids[#ids + 1] = r.id end end
   end
   return ids
-end
-
-local function doSearch()
-  if ns.Live.IsActive() then return end
-  if not ns.IsAHOpen() then return setStatus("Open the auction house first.") end
-  local ids, msg = resolveIds()
-  if not ids then return setStatus(msg) end
-  if #ids == 0 then return setStatus("Nothing to search: no items match.") end
-  if #ids > MAX_ITEMS then return setStatus(("%d items match; narrow it to %d or fewer (add a filter)."):format(#ids, MAX_ITEMS)) end
-  panel.ids, panel.sel, panel.detailLoading = ids, nil, false
-  ns.Shop.Reset()
-  refreshResults()
-  refreshDetail()
-  ns.Live.Start(ids, "fast", { quiet = true, onDone = function(stats, cancelled)
-    setStatus(cancelled and "Search cancelled." or
-      ("Done: %d updated, %d sold out%s%s."):format(stats.updated, stats.soldOut,
-        stats.skipped > 0 and (", " .. stats.skipped .. " skipped (names not loaded yet)") or "",
-        stats.failed > 0 and (", " .. stats.failed .. " failed") or ""))
-    refreshResults(true)
-    if panel.pendingLoad then loadListings(panel.pendingLoad) end
-    panel.searchBtn:SetText("Search")
-  end })
-  panel.searchBtn:SetText("Cancel")
 end
 
 local function updateControls()
@@ -232,13 +207,44 @@ local function updateControls()
   refreshBuy()
 end
 
+local function doSearch()
+  if ns.Live.IsActive() then return end
+  if not ns.IsAHOpen() then return setStatus("Open the auction house first.") end
+  local ids, msg = resolveIds()
+  if not ids then return setStatus(msg) end
+  if #ids == 0 then return setStatus("Nothing to search: no items match.") end
+  if #ids > MAX_ITEMS then return setStatus(("%d items match; narrow it to %d or fewer (add a filter)."):format(#ids, MAX_ITEMS)) end
+  panel.ids, panel.selItem, panel.selListing, panel.detailLoading = ids, nil, nil, false
+  panel.startedAt = time()
+  ns.Shop.Reset()
+  refreshLists()
+  ns.Live.Start(ids, "full", { quiet = true, onDone = function(stats, cancelled)
+    setStatus(cancelled and "Search cancelled." or
+      ("Done: %d items with listings, %d sold out%s."):format(stats.updated, stats.soldOut,
+        stats.failed > 0 and (", " .. stats.failed .. " failed (try Search again)") or ""))
+    refreshLists(true)
+    updateControls()
+  end })
+  updateControls()
+end
+
+-- Re-fetch one item (used after a purchase so the list shows what is left).
+local function reloadItem(id)
+  if not id or not ns.IsAHOpen() or ns.Live.IsActive() then return end
+  panel.detailLoading = true
+  ns.Live.Start({ id }, "full", { quiet = true, onDone = function()
+    panel.detailLoading = false
+    refreshLists(true)
+    refreshBuy()
+  end })
+end
+
 ---------------------------------------------------------------------------
 -- panel
 ---------------------------------------------------------------------------
 UI.RegisterPanel("shopping", "Shopping", function(f)
-  -- row 1: source, filter, search
   panel.sourceBtn = UI.Button(f, "", 230, 24, function(self)
-    local entries = { { text = "Any item (use search box)", value = "any" } }
+    local entries = { { text = "Any item (use filter)", value = "any" } }
     for _, g in ipairs(G.All()) do entries[#entries + 1] = { text = ("Group: %s (%d)"):format(g.name, #g.entries), value = g } end
     UI.Menu(self, entries, function(v)
       panel.source = (v ~= "any") and v or nil
@@ -275,10 +281,55 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.bar:SetMinMaxValues(0, 1)
   panel.bar:Hide(); panel.barBg:Hide()
 
-  -- results header + list (left)
+  -- left: items (click = filter the listings, no new search)
+  UI.Text(f, "Items", "GameFontNormal"):SetPoint("TOPLEFT", 14, -72)
+  local iarea = CreateFrame("Frame", nil, f)
+  iarea:SetPoint("TOPLEFT", 6, -92)
+  iarea:SetPoint("BOTTOMLEFT", 6, 6)
+  iarea:SetWidth(240)
+  panel.ilist = UI.List(iarea, {
+    rowHeight = 22, rows = 24,
+    build = function(row)
+      row.bg = row:CreateTexture(nil, "BACKGROUND")
+      row.bg:SetAllPoints()
+      row.bg:SetColorTexture(0.7, 0.5, 1, 0.22)
+      row.icon = row:CreateTexture(nil, "ARTWORK")
+      row.icon:SetSize(16, 16)
+      row.icon:SetPoint("LEFT", 6, 0)
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(120)
+      row.info = UI.Text(row, "", "GameFontHighlightSmall"); row.info:SetPoint("RIGHT", -2, 0); row.info:SetWidth(84)
+      row.info:SetJustifyH("RIGHT")
+      row:SetScript("OnClick", function(self)
+        local d = self.data
+        if not d then return end
+        panel.selItem = (not d.all) and d.id or nil
+        panel.selListing = nil
+        refreshLists(false)
+        refreshBuy()
+      end)
+    end,
+    update = function(row, d)
+      row.data = d
+      if d.all then
+        row.bg:SetShown(panel.selItem == nil)
+        row.icon:SetTexture(nil)
+        row.name:SetText("|cffffd100All items|r")
+        row.info:SetText(("|cff999999%d listings|r"):format(d.total or 0))
+      else
+        row.bg:SetShown(panel.selItem == d.id)
+        row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
+        row.name:SetText((d.searched and d.count == 0 and "|cff777777" or "") .. (d.name or ("item:" .. d.id)))
+        if d.count > 0 then row.info:SetText(ns.Money(d.lowest))
+        elseif d.searched then row.info:SetText("|cff777777sold out|r")
+        else row.info:SetText("|cff777777-|r") end
+      end
+    end,
+  })
+
+  -- right: every listing
   local cols = {
-    { "Item", "name", 14, 160 }, { "Lowest", "m", 190, 100 }, { "Qty", "q", 294, 50 },
-    { "vs market", "pct", 348, 70 }, { "Age", "t", 420, 40 },
+    { "Item", "name", 252, 150 }, { "Price", "p", 406, 90 }, { "Qty", "q", 500, 50 },
+    { "vs market", "pct", 554, 70 }, { "Seller", nil, 628, 100 },
   }
   for _, c in ipairs(cols) do
     local b = CreateFrame("Button", nil, f)
@@ -286,116 +337,81 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     b:SetSize(c[4], 18)
     local fs = UI.Text(b, c[1], "GameFontNormal")
     fs:SetPoint("LEFT")
-    b:SetScript("OnClick", function() setSort(c[2]) end)
+    if c[2] then b:SetScript("OnClick", function() setSort(c[2]) end) end
   end
-  local rarea = CreateFrame("Frame", nil, f)
-  rarea:SetPoint("TOPLEFT", 6, -92)
-  rarea:SetPoint("BOTTOMLEFT", 6, 6)
-  rarea:SetWidth(462)
-  panel.rlist = UI.List(rarea, {
-    rowHeight = 22, rows = 24,
+  local larea = CreateFrame("Frame", nil, f)
+  larea:SetPoint("TOPLEFT", 248, -92)
+  larea:SetPoint("BOTTOMRIGHT", -6, 104)
+  panel.llist = UI.List(larea, {
+    rowHeight = 20, rows = 26,
     build = function(row)
-      row.sel = row:CreateTexture(nil, "BACKGROUND")
-      row.sel:SetAllPoints()
-      row.sel:SetColorTexture(0.7, 0.5, 1, 0.2)
-      row.icon = row:CreateTexture(nil, "ARTWORK")
-      row.icon:SetSize(16, 16)
-      row.icon:SetPoint("LEFT", 6, 0)
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(152)
-      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetPoint("LEFT", 184, 0); row.price:SetWidth(100)
-      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 288, 0); row.qty:SetWidth(50)
-      row.pct = UI.Text(row, "", "GameFontHighlight"); row.pct:SetPoint("LEFT", 342, 0); row.pct:SetWidth(70)
-      row.age = UI.Text(row, "", "GameFontHighlightSmall"); row.age:SetPoint("LEFT", 414, 0); row.age:SetWidth(40)
-      row:SetScript("OnClick", function(self) if self.itemID then selectItem(self.itemID) end end)
+      row.bg = row:CreateTexture(nil, "BACKGROUND")
+      row.bg:SetAllPoints()
+      row.bg:SetColorTexture(0.7, 0.5, 1, 0.25)
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 4, 0); row.name:SetWidth(148)
+      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetPoint("LEFT", 158, 0); row.price:SetWidth(90)
+      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 252, 0); row.qty:SetWidth(50)
+      row.pct = UI.Text(row, "", "GameFontHighlight"); row.pct:SetPoint("LEFT", 306, 0); row.pct:SetWidth(70)
+      row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 380, 0); row.owner:SetWidth(100)
+      row.owner:SetTextColor(0.7, 0.7, 0.7)
+      row:SetScript("OnClick", function(self)
+        if self.listing then
+          panel.selListing = self.listing
+          panel.llist:Refresh()
+          refreshBuy()
+        end
+      end)
       row:SetScript("OnEnter", function(self)
-        if self.itemID then
+        if self.listing then
           GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
-          GameTooltip:SetHyperlink("item:" .. self.itemID)
+          GameTooltip:SetHyperlink("item:" .. self.listing.id)
           GameTooltip:Show()
         end
       end)
       row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end,
     update = function(row, d)
-      row.itemID = d.id
-      row.sel:SetShown(d.id == panel.sel)
-      row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
-      row.name:SetText((d.soldOut and "|cff777777" or "") .. (d.name or ("item:" .. d.id)))
-      row.price:SetText(d.soldOut and "|cff777777-|r" or ns.Money(d.m))
-      row.qty:SetText(d.soldOut and "|cff777777sold out|r" or tostring(d.q))
-      if d.soldOut or d.mv <= 0 then
-        row.pct:SetText("|cff777777-|r")
-      else
-        local p = d.m / d.mv
+      row.listing = d
+      row.bg:SetShown(panel.selListing == d)
+      row.name:SetText(d.name or ("item:" .. d.id))
+      row.price:SetText(ns.Money(d.p))
+      row.qty:SetText(tostring(d.q))
+      if d.mv > 0 then
+        local p = d.p / d.mv
         local color = (p < 0.8 and "|cff55ff55") or (p > 1.1 and "|cffff6666") or "|cffffffff"
         row.pct:SetText(("%s%d%%|r"):format(color, math.floor(p * 100 + 0.5)))
+      else
+        row.pct:SetText("|cff777777-|r")
       end
-      row.age:SetText(ns.Ago(d.t))
-    end,
-  })
-  panel.empty = UI.Text(f, "Pick a group (or type a filter), then press Search to pull live prices from the auction house.", "GameFontHighlight")
-  panel.empty:SetPoint("TOPLEFT", 20, -110)
-  panel.empty:SetWidth(420)
-  panel.empty:SetTextColor(0.6, 0.6, 0.6)
-
-  -- detail (right)
-  panel.dtitle = UI.Text(f, "Select an item", "GameFontNormalLarge")
-  panel.dtitle:SetPoint("TOPLEFT", 480, -74)
-  panel.dtitle:SetWidth(255)
-  panel.dsub = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.dsub:SetPoint("TOPLEFT", 480, -96)
-  for _, h in ipairs({ { "Price", 480 }, { "Qty", 570 }, { "Seller", 615 } }) do
-    UI.Text(f, h[1], "GameFontNormalSmall"):SetPoint("TOPLEFT", h[2], -114)
-  end
-  local larea = CreateFrame("Frame", nil, f)
-  larea:SetPoint("TOPLEFT", 476, -130)
-  larea:SetPoint("BOTTOMRIGHT", -6, 128)
-  panel.llist = UI.List(larea, {
-    rowHeight = 20, rows = 15,
-    build = function(row)
-      row.sel = row:CreateTexture(nil, "BACKGROUND")
-      row.sel:SetAllPoints()
-      row.sel:SetColorTexture(0.7, 0.5, 1, 0.25)
-      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(88)
-      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 94, 0); row.qty:SetWidth(42)
-      row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 139, 0); row.owner:SetWidth(100)
-      row.owner:SetTextColor(0.7, 0.7, 0.7)
-      row:SetScript("OnClick", function(self)
-        local ls = currentListings()
-        if ls and ls.k == "item" and self.listing then
-          panel.selListing = self.listing
-          panel.llist:Refresh()
-        end
-      end)
-    end,
-    update = function(row, d)
-      row.listing = d
-      row.sel:SetShown(panel.selListing == d)
-      row.price:SetText(ns.Money(d.p))
-      row.qty:SetText(tostring(d.q or 1))
       row.owner:SetText(tostring(d.o or "?"))
     end,
   })
-  panel.lempty = UI.Text(f, "", "GameFontHighlight")
-  panel.lempty:SetPoint("TOPLEFT", 480, -136)
-  panel.lempty:SetWidth(250)
-  panel.lempty:SetTextColor(0.6, 0.6, 0.6)
+  panel.empty = UI.Text(f, "Pick a group (or type a filter) and press Search. Every listing for those items shows here, best deals first.", "GameFontHighlight")
+  panel.empty:SetPoint("TOPLEFT", 260, -110)
+  panel.empty:SetWidth(450)
+  panel.empty:SetTextColor(0.6, 0.6, 0.6)
+  panel.noListings = UI.Text(f, "No listings found for these items.", "GameFontHighlight")
+  panel.noListings:SetPoint("TOPLEFT", 260, -110)
+  panel.noListings:SetTextColor(0.6, 0.6, 0.6)
 
-  -- purchase controls (bottom right)
+  -- buy bar (bottom right)
+  panel.sel = UI.Text(f, "", "GameFontHighlight")
+  panel.sel:SetPoint("BOTTOMLEFT", 252, 80)
+  panel.sel:SetWidth(480)
   panel.qtyLabel = UI.Text(f, "Quantity:", "GameFontNormal")
-  panel.qtyLabel:SetPoint("BOTTOMLEFT", 480, 100)
+  panel.qtyLabel:SetPoint("BOTTOMLEFT", 252, 54)
   panel.qtyBox = UI.EditBox(f, 56, 20)
   panel.qtyBox:SetPoint("LEFT", panel.qtyLabel, "RIGHT", 10, 0)
   panel.qtyBox:SetNumeric(true)
   panel.qtyBox:SetText("1")
-  panel.buyBtn = UI.Button(f, "Buy", 140, 24, function()
-    local id = panel.sel
-    local ls = currentListings()
-    if not (id and ls) then return end
+  panel.buyBtn = UI.Button(f, "Buy", 150, 24, function()
+    local id = selectedItemId()
+    local ls = id and liveListings(id)
+    if not ls then return end
     local name = ns.ItemName(id) or ("item " .. id)
     local ok, err
     if ls.k == "commodity" then
-      ok, err = ns.Shop.BuyCommodity(id, tonumber(panel.qtyBox:GetText()), name)   -- called directly from the click
+      ok, err = ns.Shop.BuyCommodity(id, tonumber(panel.qtyBox:GetText()), name)   -- called straight from the click
     else
       local l = panel.selListing
       if not l then return setStatus("Click a listing to select it first.") end
@@ -403,41 +419,37 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     end
     if not ok then setStatus(err) end
   end)
-  panel.buyBtn:SetPoint("BOTTOMLEFT", 476, 70)
+  panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 50)
   panel.buyText = UI.Text(f, "", "GameFontHighlight")
-  panel.buyText:SetPoint("BOTTOMLEFT", 480, 36)
-  panel.buyText:SetWidth(255)
-  panel.buyText:SetHeight(30)
-  panel.buyText:SetJustifyV("TOP")
-  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function() ns.Shop.Confirm() end)   -- direct from the click
-  panel.confirmBtn:SetPoint("BOTTOMLEFT", 476, 8)
+  panel.buyText:SetPoint("BOTTOMLEFT", 252, 30)
+  panel.buyText:SetWidth(480)
+  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function() ns.Shop.Confirm() end)   -- straight from the click
+  panel.confirmBtn:SetPoint("BOTTOMLEFT", 248, 4)
   panel.cancelBtn = UI.Button(f, "Cancel", 80, 24, function()
     if ns.Shop.state.step == "confirm" then ns.Shop.Cancel() else ns.Shop.Reset() end
   end)
   panel.cancelBtn:SetPoint("LEFT", panel.confirmBtn, "RIGHT", 6, 0)
   panel.confirmBtn:Hide(); panel.cancelBtn:Hide()
 
-  -- live runner + purchase feedback
   ns.Live.OnProgress = function(frac, text, clear)
     if clear then panel.bar:Hide(); panel.barBg:Hide(); updateControls(); return end
     if panel.detailLoading then return end
     panel.barBg:Show(); panel.bar:Show(); panel.bar:SetValue(frac or 0)
     if text then setStatus(text) end
-    refreshResults(true)
+    refreshLists(true)
   end
   ns.Shop.OnChange = function(st)
     refreshBuy()
     if st.step == "done" then
-      C_Timer.After(1.0, function() if panel.sel then loadListings(panel.sel) end end)   -- reload what's left
+      C_Timer.After(1.0, function() reloadItem(st.id) end)   -- show what is left after the purchase
     end
   end
 end, function()
   updateControls()
-  refreshResults()
-  refreshDetail()
+  refreshLists()
 end, function() updateControls() end)
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("AUCTION_HOUSE_SHOW")
 ev:RegisterEvent("AUCTION_HOUSE_CLOSED")
-ev:SetScript("OnEvent", function() C_Timer.After(0.2, function() updateControls(); refreshDetail() end) end)
+ev:SetScript("OnEvent", function() C_Timer.After(0.2, function() updateControls() end) end)
