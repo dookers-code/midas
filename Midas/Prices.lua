@@ -2,8 +2,11 @@ local _, ns = ...
 
 -- Persistent in-game price DB, one table per auction house (AH key = server|mode|Neutral/faction).
 -- MidasDB.prices[ahKey][itemID] = { m = latest min, q = latest quantity, t = last seen,
---                                   h = { recent samples of min price, oldest first } }
+--                                   h = { recent samples of min price, oldest first },
+--                                   ht = { the time each sample was taken, same indexes as h } }
 -- Samples are at most one per SAMPLE_GAP so MAX_SAMPLES covers roughly two weeks of history.
+-- Records saved before timestamps existed only know the time of their newest sample (rec.st); the older
+-- entries of ht stay empty and simply don't count towards a trend.
 local MAX_SAMPLES = 14
 local SAMPLE_GAP = 6 * 3600
 local EXPIRE = 30 * 86400
@@ -31,6 +34,11 @@ function ns.MarketValue(h)
   return n > 0 and sum / n or med
 end
 
+local function shiftDown(t, n)   -- drop the first of n entries, keeping holes aligned
+  for i = 1, n - 1 do t[i] = t[i + 1] end
+  t[n] = nil
+end
+
 function ns.UpdatePrices(ahKey, items, now)
   MidasDB.prices = MidasDB.prices or {}
   local db = MidasDB.prices[ahKey]
@@ -40,11 +48,22 @@ function ns.UpdatePrices(ahKey, items, now)
     if not rec then rec = { h = {} }; db[id] = rec end
     local min = v[1]
     local h = rec.h
+    local ht = rec.ht
+    if not ht then
+      ht = {}
+      rec.ht = ht
+      if #h > 0 and rec.st then ht[#h] = rec.st end   -- legacy record: only the newest sample's time is known
+    end
     -- new sample if enough time passed since the previous one, otherwise refresh the latest
     if #h == 0 or now - (rec.st or 0) >= SAMPLE_GAP then
       h[#h + 1] = min
+      ht[#h] = now
       rec.st = now
-      if #h > MAX_SAMPLES then table.remove(h, 1) end
+      if #h > MAX_SAMPLES then
+        local n = #h
+        shiftDown(h, n)
+        shiftDown(ht, n)
+      end
     else
       h[#h] = min
     end
@@ -54,6 +73,37 @@ function ns.UpdatePrices(ahKey, items, now)
     if now - (rec.t or 0) > EXPIRE then db[id] = nil end
   end
   MidasDB.activeAH = ahKey
+end
+
+-- Price change over the last `days` (default 7): the latest price against the oldest timestamped sample inside
+-- that window. Returns percent change, the earlier price, the latest price and the span in days; nil when there
+-- is not enough history yet (needs two timestamped samples at least 6 hours apart).
+function ns.Trend(rec, days)
+  days = days or 7
+  local h, ht = rec and rec.h, rec and rec.ht
+  if not h or not ht or #h < 2 then return nil end
+  local now = time()
+  local last = #h
+  local first
+  for i = 1, last - 1 do
+    local t = ht[i]
+    if t and now - t <= days * 86400 then first = i; break end
+  end
+  if not first then return nil end
+  local lastTime = ht[last] or rec.st or now
+  local span = lastTime - ht[first]
+  if span < 6 * 3600 then return nil end
+  local past, cur = h[first], rec.m or h[last]
+  if not past or past <= 0 then return nil end
+  return (cur / past - 1) * 100, past, cur, span / 86400
+end
+
+-- 5416 -> "5,416"
+function ns.FmtNum(n)
+  local s = tostring(math.floor((n or 0) + 0.5))
+  local out = s:reverse():gsub("(%d%d%d)", "%1,")
+  out = out:reverse()
+  return (out:gsub("^,", ""))
 end
 
 -- Live per-listing snapshot for an item (top listings only): MidasDB.listings[ahKey][itemID] = { t, k, l = { {p, q, o, a}, ... } }
