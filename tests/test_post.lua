@@ -133,6 +133,19 @@ pump(clock + 10)
 check("timeout message includes the game's error", P.state.step == "failed" and P.state.message:find("That item cannot be auctioned.", 1, true))
 P.Reset()
 
+-- Inspect describes the situation and survives missing/erroring APIs
+_G.C_Item = { DoesItemExist = function() return true end, GetItemID = function() return 7 end, GetStackCount = function() return 20 end, IsBound = function() return false end }
+C_AuctionHouse.IsSellItemValid = function() return true end
+C_AuctionHouse.GetItemKeyFromItem = function() return { itemID = 7 } end
+C_AuctionHouse.GetItemCommodityStatus = function() return 2 end
+C_AuctionHouse.CalculateCommodityDeposit = function(id, d, q) return d * 10 end
+local info = P.Inspect({ kind = "commodity", bag = 0, slot = 1, itemID = 7, qty = 20, unit = 480, duration = 2 })
+check("Inspect lists the arguments with their types", info:find("qty=20(number)", 1, true) and info:find("unit=480(number)", 1, true) and info:find("dur=2(number)", 1, true))
+check("Inspect lists the game's view of the item", info:find("item.exists=true", 1, true) and info:find("item.id(expect 7)=7", 1, true) and info:find("sellValid=true", 1, true))
+check("Inspect lists deposits per duration", info:find("deposit[1]=10", 1, true) and info:find("deposit[3]=30", 1, true))
+check("Inspect survives a missing API", (function() C_Item.DoesItemExist = nil; local t = P.Inspect({ kind = "item", bag = 0, slot = 1, itemID = 7, qty = 1, unit = 5, duration = 1 }); C_Item.DoesItemExist = function() return true end; return t:find("item.exists=ERR", 1, true) ~= nil end)())
+C_AuctionHouse.IsSellItemValid, C_AuctionHouse.GetItemKeyFromItem, C_AuctionHouse.GetItemCommodityStatus, C_AuctionHouse.CalculateCommodityDeposit = nil, nil, nil, nil
+
 -- the client refuses the call outright (returns false): fail at once, with the game's reason
 local realPostItem = C_AuctionHouse.PostItem
 C_AuctionHouse.PostItem = function() return false end
@@ -154,7 +167,11 @@ check("CheckSellable unavailable -> nil", P.CheckSellable(0, 1) == nil)
 -- a refusal with no reason from the game still says so
 C_AuctionHouse.IsSellItemValid = function() return false end
 local _, errR2 = P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2 })
-check("refusal without a reason still gives a message", errR2:find("cannot be sold at the auction house", 1, true))
+check("refusal without a reason still gives a message", errR2:find("refused the call", 1, true) or errR2:find("cannot be sold", 1, true))
+check("a refusal writes its evidence to the log", (function()
+  for _, l in ipairs(MidasDB.postLog) do if l:find("refusal details:", 1, true) then return true end end
+  return false
+end)())
 P.Reset()
 C_AuctionHouse.IsSellItemValid = nil
 C_AuctionHouse.PostItem = realPostItem

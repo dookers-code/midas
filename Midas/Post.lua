@@ -129,6 +129,42 @@ function P.CheckSellable(bag, slot)
   return true
 end
 
+-- A one-line description of everything the game could object to about a post, for the log. Safe to call
+-- after a refused post: it only reads.
+function P.Inspect(spec)
+  local out = {}
+  local function add(name, fn)
+    local ok, a, b = pcall(fn)
+    out[#out + 1] = ("%s=%s"):format(name, ok and (tostring(a) .. (b ~= nil and ("/" .. tostring(b)) or "")) or ("ERR " .. tostring(a)))
+  end
+  out[#out + 1] = ("args: kind=%s bag=%s slot=%s item=%s qty=%s(%s) unit=%s(%s) dur=%s(%s) bid=%s"):format(
+    tostring(spec.kind), tostring(spec.bag), tostring(spec.slot), tostring(spec.itemID), tostring(spec.qty), type(spec.qty),
+    tostring(spec.unit), type(spec.unit), tostring(spec.duration), type(spec.duration), tostring(spec.bid or spec.unit))
+  local loc = spec.loc or (ItemLocation and ItemLocation:CreateFromBagAndSlot(spec.bag, spec.slot))
+  if loc then
+    add("loc.valid", function() return loc.IsValid and loc:IsValid() end)
+    add("loc.bagslot", function() return loc.GetBagAndSlot and loc:GetBagAndSlot() end)
+    add("item.exists", function() return C_Item.DoesItemExist(loc) end)
+    add("item.id(expect " .. tostring(spec.itemID) .. ")", function() return C_Item.GetItemID(loc) end)
+    add("item.stack", function() return C_Item.GetStackCount(loc) end)
+    add("item.bound", function() return C_Item.IsBound(loc) end)
+    add("sellValid", function() return C_AuctionHouse.IsSellItemValid(loc, false) end)
+    add("commodityStatus", function() return C_AuctionHouse.GetItemCommodityStatus(C_AuctionHouse.GetItemKeyFromItem(loc)) end)
+    -- both styles of duration value: 1/2/3 (an index) and hours (2/8/12/24/48); the game's answers show which it accepts
+    for _, d in ipairs({ 1, 2, 3, 8, 12, 24, 48 }) do
+      add("deposit[" .. d .. "]", function()
+        if spec.kind == "commodity" then return C_AuctionHouse.CalculateCommodityDeposit(spec.itemID, d, spec.qty) end
+        return C_AuctionHouse.CalculateItemDeposit(loc, d, spec.qty)
+      end)
+    end
+  else
+    out[#out + 1] = "no ItemLocation"
+  end
+  add("throttleReady", function() return C_AuctionHouse.IsThrottledMessageSystemReady() end)
+  add("PostItem/PostCommodity types", function() return type(C_AuctionHouse.PostItem), type(C_AuctionHouse.PostCommodity) end)
+  return table.concat(out, " | ")
+end
+
 ---------------------------------------------------------------------------
 -- durations
 ---------------------------------------------------------------------------
@@ -232,8 +268,10 @@ function P.Submit(spec)
     -- The client refused the call on the spot (nothing was sent). Find out why and say so now.
     local sellable, reason = P.CheckSellable(spec.bag, spec.slot)
     log(("post REFUSED by the client (returned false); sellable=%s reason=%s"):format(tostring(sellable), tostring(reason)))
+    log("refusal details: " .. P.Inspect(spec))
     token = token + 1
-    local why = (sellable == false) and (reason or "The game says this item cannot be sold at the auction house.") or "The client refused the call."
+    local why = (sellable == false) and (reason or "The game says this item cannot be sold at the auction house.")
+      or "The game refused the call without saying why (details were saved to the log)."
     set({ step = "failed", message = "Not posted. " .. why, itemID = spec.itemID, name = spec.name })
     return false, state.message
   end
