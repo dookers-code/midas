@@ -10,3 +10,6 @@ reference/
 
 # compiler output
 luac.out
+
+# Rust build output
+rust/target/
