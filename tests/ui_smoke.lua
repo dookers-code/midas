@@ -341,7 +341,10 @@ API.PostCommodity = function(loc, dur, qty, unit)
   atCall[#atCall + 1] = { queries = #ahQueried, state = ns.Post.state.step, dialogOpen = ns.UI._confirm and ns.UI._confirm._shown or false,
     status = ns.PostPanel and ns.PostPanel.status and ns.PostPanel.status:GetText() or "" }
   posts[#posts + 1] = { bag = loc.bag, slot = loc.slot, dur = dur, qty = qty, unit = unit }
-  C_Timer.After(0.3, function() bagStack = bagStack - qty; fire("AUCTION_HOUSE_AUCTION_CREATED", 99) end)
+  -- like the real client: the call returns false even though it works, and no success event is relied on;
+  -- the only sign is the items leaving the bags a moment later
+  C_Timer.After(0.8, function() bagStack = bagStack - qty end)
+  return false
 end
 API.QueryOwnedAuctions = function() end
 
@@ -427,11 +430,12 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   if ns.UI._confirm and ns.UI._confirm._shown then   -- the price also trips a warning; go through "Post anyway"
     try("Post anyway on the unsellable item", ns.UI._confirm.ok._scripts.OnClick, ns.UI._confirm.ok)
   end
-  check("the client's refusal is reported immediately, not after a timeout",
+  pump(clock + 10)
+  check("unsellable item: after the wait the failure states the game's reason",
     pp.status:GetText():find("Not posted", 1, true) ~= nil and pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
   check("PostItem was only called once, with no retry", itemPostCalls == 1)
   pump(clock + 10)
-  check("no later timeout message replaces the real reason", pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
+  check("the reason stays put afterwards", pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
 end
 
 if #errors == 0 then

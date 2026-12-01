@@ -204,7 +204,7 @@ end
 ---------------------------------------------------------------------------
 -- posting (state machine)
 ---------------------------------------------------------------------------
-local TIMEOUT = 4
+local TIMEOUT = 6
 local state = { step = "idle" }
 P.state = state
 local token = 0
@@ -271,31 +271,37 @@ function P.Submit(spec)
     -- silently ignored). Bid = buyout makes it a plain buy-it-now listing.
     r1, r2 = api.PostItem(loc, spec.duration, qty, spec.bid or unit, unit)
   end
-  if r1 == false then
-    -- The client refused the call on the spot (nothing was sent). Find out why and say so now.
-    local sellable, reason = P.CheckSellable(spec.bag, spec.slot)
-    log(("post REFUSED by the client (returned false); sellable=%s reason=%s"):format(tostring(sellable), tostring(reason)))
-    log("refusal details: " .. P.Inspect(spec))
-    token = token + 1
-    local why = (sellable == false) and (reason or "The game says this item cannot be sold at the auction house.")
-      or "The game refused the call without saying why (details were saved to the log)."
-    set({ step = "failed", message = "Not posted. " .. why, itemID = spec.itemID, name = spec.name })
-    return false, state.message
-  end
+  -- NOTE: this client's post calls return `false` even when the post succeeds (verified in game), so the
+  -- return value says nothing. Success is judged below by the items leaving the bags / the server's reply.
   set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
   log(("post call returned: %s, %s"):format(tostring(r1), tostring(r2)))
   log(("post sent: %s (id %s) x%d at %d (%s, bag %s slot %s, duration %s)"):format(tostring(spec.name), tostring(spec.itemID),
     qty, unit, tostring(spec.kind), tostring(spec.bag), tostring(spec.slot), tostring(spec.duration)))
-  C_Timer.After(TIMEOUT, function()
+  -- No success event is relied on. Watch the bags: once the items are gone the post went through.
+  local polls = math.floor(TIMEOUT / 0.5)
+  local function check(n)
     if tok ~= token or state.step ~= "posting" then return end
-    -- no success event: fall back to checking whether the items left the bags
     if spec.countFn and spec.before and spec.countFn(spec.itemID) < spec.before then
       done(("Posted %d x %s."):format(qty, spec.name or "item"))
-    else
-      local why = state.notice and (" The game said: " .. state.notice) or ""
-      fail("No confirmation from the game. Check My auctions before posting again." .. why)
+      return
     end
-  end)
+    if n < polls then
+      C_Timer.After(0.5, function() check(n + 1) end)
+      return
+    end
+    -- still nothing: report it, and record what the game thinks so the cause can be found
+    local sellable, reason = P.CheckSellable(spec.bag, spec.slot)
+    log("no confirmation; details: " .. P.Inspect(spec))
+    local why
+    if sellable == false then
+      why = "Not posted. " .. (reason or "The game says this item cannot be sold at the auction house.")
+    else
+      why = "No confirmation from the game. Check My auctions before posting again."
+      if state.notice then why = why .. " The game said: " .. state.notice end
+    end
+    fail(why)
+  end
+  C_Timer.After(0.5, function() check(1) end)
   return true
 end
 

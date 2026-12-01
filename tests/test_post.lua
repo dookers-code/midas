@@ -169,34 +169,45 @@ check("Inspect lists deposits per duration", info:find("deposit[1]=10", 1, true)
 check("Inspect survives a missing API", (function() C_Item.DoesItemExist = nil; local t = P.Inspect({ kind = "item", bag = 0, slot = 1, itemID = 7, qty = 1, unit = 5, duration = 1 }); C_Item.DoesItemExist = function() return true end; return t:find("item.exists=ERR", 1, true) ~= nil end)())
 C_AuctionHouse.IsSellItemValid, C_AuctionHouse.GetItemKeyFromItem, C_AuctionHouse.GetItemCommodityStatus, C_AuctionHouse.CalculateCommodityDeposit = nil, nil, nil, nil
 
--- the client refuses the call outright (returns false): fail at once, with the game's reason
+-- this client's post calls return false even on success: the return value must not decide anything
 local realPostItem = C_AuctionHouse.PostItem
+local bagNow = 5
+C_AuctionHouse.PostItem = function() bagNow = 4; return false end      -- "returns false" but the item left the bags
+local okF = P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2, before = 5, countFn = function() return bagNow end })
+check("a false return does not fail the post", okF == true and P.state.step == "posting")
+pump(clock + 1.2)
+check("success is recognised from the bags changing, despite the false return", P.state.step == "done" and P.state.message:find("Posted 1 x Giant Egg", 1, true))
+P.Reset()
+
+-- a real failure: false returned AND nothing changes -> failed after the wait, with evidence in the log
+bagNow = 5
 C_AuctionHouse.PostItem = function() return false end
+C_AuctionHouse.IsSellItemValid = function() return true end
+P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2, before = 5, countFn = function() return bagNow end })
+pump(clock + 3)
+check("still pending while we wait for the bags to change", P.state.step == "posting")
+pump(clock + 10)
+check("nothing changed -> failed with a clear message", P.state.step == "failed" and P.state.message:find("No confirmation", 1, true))
+check("the failure logs the inspection", (function()
+  for _, l in ipairs(MidasDB.postLog) do if l:find("no confirmation; details:", 1, true) then return true end end
+  return false
+end)())
+P.Reset()
+
+-- an item the game says cannot be sold: the failure carries the game's reason
 C_AuctionHouse.IsSellItemValid = function(loc, display)
   if display then fire("UI_ERROR_MESSAGE", 1, "Quest items can't be sold at the auction house.") end
   return false
 end
-local okR, errR = P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2 })
-check("a call that returns false fails immediately", okR == false and P.state.step == "failed")
-check("the failure carries the game's reason", errR:find("Quest items can't be sold", 1, true) and errR:find("Not posted", 1, true))
+P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2, before = 5, countFn = function() return bagNow end })
 pump(clock + 10)
-check("no later timeout changes the refusal", P.state.step == "failed" and P.state.message:find("Quest items", 1, true))
+check("unsellable item: failure states the game's reason", P.state.step == "failed" and P.state.message:find("Quest items can't be sold", 1, true) and P.state.message:find("Not posted", 1, true))
 P.Reset()
 check("CheckSellable returns false plus the reason", select(1, P.CheckSellable(3, 2)) == false and select(2, P.CheckSellable(3, 2)) == "Quest items can't be sold at the auction house.")
 C_AuctionHouse.IsSellItemValid = function() return true end
 check("CheckSellable true for a sellable item", P.CheckSellable(0, 1) == true)
 C_AuctionHouse.IsSellItemValid = nil
 check("CheckSellable unavailable -> nil", P.CheckSellable(0, 1) == nil)
--- a refusal with no reason from the game still says so
-C_AuctionHouse.IsSellItemValid = function() return false end
-local _, errR2 = P.Submit({ kind = "item", bag = 3, slot = 2, itemID = 12207, name = "Giant Egg", qty = 1, unit = 257, duration = 2 })
-check("refusal without a reason still gives a message", errR2:find("refused the call", 1, true) or errR2:find("cannot be sold", 1, true))
-check("a refusal writes its evidence to the log", (function()
-  for _, l in ipairs(MidasDB.postLog) do if l:find("refusal details:", 1, true) then return true end end
-  return false
-end)())
-P.Reset()
-C_AuctionHouse.IsSellItemValid = nil
 C_AuctionHouse.PostItem = realPostItem
 
 -- validation (nothing is sent)
