@@ -151,10 +151,17 @@ local function refreshBuy()
     if mv and mv > 0 and st.qty and st.qty > 0 and st.total then
       mvTxt = ("  (%d%% of market)"):format(math.floor(st.total / (mv * st.qty) * 100 + 0.5))
     end
-    panel.buyText:SetText(("%sConfirm: %d x %s for %s%s"):format(
-      st.priceChanged and "|cffff5555Price changed!|r  " or "", st.qty or 1, st.name or "item", ns.Money(st.total), mvTxt))
+    local head = ("%sConfirm: %d x %s for %s%s"):format(
+      st.priceChanged and "|cffff5555Price changed!|r  " or "", st.qty or 1, st.name or "item", ns.Money(st.total), mvTxt)
+    if st.warn then
+      head = head .. ("\n|cffff9900%d%% above the listings you saw. Hold Shift and click Confirm to buy anyway.|r"):format(math.floor(st.over + 0.5))
+    elseif st.notice then
+      head = head .. "\n|cffff9900" .. st.notice .. "|r"
+    end
+    panel.buyText:SetText(head)
+    panel.confirmBtn:SetText(st.warn and "Confirm (hold Shift)" or "Confirm purchase")
   elseif step == "buying" then
-    panel.buyText:SetText("Buying...")
+    panel.buyText:SetText("Buying..." .. (st.notice and ("\n|cffff9900" .. st.notice .. "|r") or ""))
   elseif step == "done" then
     panel.buyText:SetText("|cff55ff55" .. (st.message or "Done.") .. "|r")
   elseif step == "failed" then
@@ -411,7 +418,9 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     local name = ns.ItemName(id) or ("item " .. id)
     local ok, err
     if ls.k == "commodity" then
-      ok, err = ns.Shop.BuyCommodity(id, tonumber(panel.qtyBox:GetText()), name)   -- called straight from the click
+      local qty = tonumber(panel.qtyBox:GetText())
+      local expected = qty and qty >= 1 and ns.Shop.LadderCost(ls.l, math.floor(qty)) or nil   -- for the price guard
+      ok, err = ns.Shop.BuyCommodity(id, qty, name, expected)   -- called straight from the click
     else
       local l = panel.selListing
       if not l then return setStatus("Click a listing to select it first.") end
@@ -423,7 +432,8 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.buyText = UI.Text(f, "", "GameFontHighlight")
   panel.buyText:SetPoint("BOTTOMLEFT", 252, 30)
   panel.buyText:SetWidth(480)
-  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function() ns.Shop.Confirm() end)   -- straight from the click
+  panel.buyText:SetJustifyV("BOTTOM")
+  panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function() ns.Shop.Confirm(IsShiftKeyDown()) end)   -- straight from the click
   panel.confirmBtn:SetPoint("BOTTOMLEFT", 248, 4)
   panel.cancelBtn = UI.Button(f, "Cancel", 80, 24, function()
     if ns.Shop.state.step == "confirm" then ns.Shop.Cancel() else ns.Shop.Reset() end
@@ -440,8 +450,9 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   end
   ns.Shop.OnChange = function(st)
     refreshBuy()
-    if st.step == "done" then
-      C_Timer.After(1.0, function() reloadItem(st.id) end)   -- show what is left after the purchase
+    if st.step == "done" or st.step == "failed" then
+      -- show what is left after a purchase, or the true current listings after a failed one
+      C_Timer.After(1.0, function() reloadItem(st.id) end)
     end
   end
 end, function()

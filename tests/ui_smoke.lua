@@ -180,9 +180,12 @@ end
 API.GetNumCommoditySearchResults = function(id) return #(perItem[id] or {}) end
 API.GetCommoditySearchResultInfo = function(id, i) return perItem[id][i] end
 API.GetCommoditySearchResultsQuantity = function(id) local n = 0; for _, l in ipairs(perItem[id] or {}) do n = n + l.quantity end return n end
+local quoteMult, quoteUnavailable = 1, false
 API.StartCommoditiesPurchase = function(id, qty)
   purchases[#purchases + 1] = "start:" .. id .. ":" .. qty
-  C_Timer.After(0.2, function() fire("COMMODITY_PRICE_UPDATED", 480, 480 * qty) end)
+  C_Timer.After(0.2, function()
+    if quoteUnavailable then fire("COMMODITY_PRICE_UNAVAILABLE") else fire("COMMODITY_PRICE_UPDATED", 480 * quoteMult, 480 * qty * quoteMult) end
+  end)
 end
 API.ConfirmCommoditiesPurchase = function(id, qty)
   purchases[#purchases + 1] = "confirm:" .. id .. ":" .. qty
@@ -244,6 +247,46 @@ if sp and sp.searchBtn then
   local before2 = #searches
   pump(clock + 5)   -- after a purchase only the bought item is re-fetched
   check("after buying, only that item is refreshed", #searches == before2 + 1 and searches[#searches] == 10)
+
+  -- price guard: the server quotes 2x what the listings implied
+  local function pickListing()
+    sp.selListing = nil
+    for _, row in ipairs(sp.llist.rows) do
+      local d = rawget(row, "listing")
+      if d and d.id == 10 and not sp.selListing then try("select listing", row._scripts.OnClick, row) end
+    end
+  end
+  pickListing()
+  quoteMult = 2
+  _G.IsShiftKeyDown = function() return false end
+  sp.qtyBox:SetText("5")
+  local nBefore = #purchases
+  sp.cancelBtn._scripts.OnClick(sp.cancelBtn)   -- dismiss the previous "Bought" message
+  try("click Buy (guard)", sp.buyBtn._scripts.OnClick, sp.buyBtn)
+  pump(clock + 1)
+  check("guarded quote shows the warning", sp.buyText:GetText():find("above the listings you saw", 1, true) ~= nil)
+  check("Confirm button says to hold Shift", sp.confirmBtn:GetText():find("Shift", 1, true) ~= nil)
+  try("plain click Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
+  check("plain click on a guarded purchase buys nothing", #purchases == nBefore + 1)   -- only the quote call
+  _G.IsShiftKeyDown = function() return true end
+  try("shift click Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
+  pump(clock + 1)
+  check("shift-click confirm buys", purchases[#purchases] == "confirm:10:5")
+  _G.IsShiftKeyDown = function() return false end
+  quoteMult = 1
+  pump(clock + 5)
+
+  -- a quote that comes back unavailable: clear message, and the item's listings are re-fetched
+  pickListing()
+  quoteUnavailable = true
+  local s0 = #searches
+  sp.cancelBtn._scripts.OnClick(sp.cancelBtn)
+  try("click Buy (unavailable)", sp.buyBtn._scripts.OnClick, sp.buyBtn)
+  pump(clock + 1)
+  check("unavailable quote explains itself", sp.buyText:GetText():find("no longer available", 1, true) ~= nil)
+  pump(clock + 5)
+  check("failed purchase refreshes that item's listings", #searches == s0 + 1 and searches[#searches] == 10)
+  quoteUnavailable = false
 end
 
 if #errors == 0 then

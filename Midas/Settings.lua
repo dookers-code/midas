@@ -5,6 +5,7 @@ ns.defaults = {
   undercut = 1,      -- copper to undercut by when posting (0 = match the lowest price)
   staleHours = 48,   -- scan data older than this is shown dimmed
   tooltip = true,    -- show Midas lines in item tooltips
+  priceGuard = 10,   -- % a purchase quote may exceed the listings you saw before Confirm needs Shift (0 = off)
   chatDebug = false, -- print scan progress/debug lines to chat (/midas debug)
 }
 

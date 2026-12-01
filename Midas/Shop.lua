@@ -15,7 +15,30 @@ local state = { step = "idle" }
 S.state = state
 local token = 0
 
+local function log(msg)
+  MidasDB.shopLog = MidasDB.shopLog or {}
+  table.insert(MidasDB.shopLog, (date and date("%H:%M:%S ") or "") .. msg)
+  while #MidasDB.shopLog > 40 do table.remove(MidasDB.shopLog, 1) end
+end
+
 local function notify() if S.OnChange then S.OnChange(state) end end
+
+-- What buying `qty` units would cost from the listings we last saw: they are sorted cheapest first and the
+-- purchase fills from the lowest price upward. nil when our (top 15) listings can't cover the quantity.
+function S.LadderCost(listings, qty)
+  local sorted = {}
+  for i, l in ipairs(listings or {}) do sorted[i] = l end
+  table.sort(sorted, function(a, b) return a.p < b.p end)
+  local remaining, cost = qty, 0
+  for _, l in ipairs(sorted) do
+    if remaining <= 0 then break end
+    local take = math.min(remaining, l.q or 1)
+    cost = cost + take * l.p
+    remaining = remaining - take
+  end
+  if remaining > 0 then return nil end
+  return cost
+end
 
 local function set(fields)
   for k in pairs(state) do state[k] = nil end
@@ -29,12 +52,13 @@ function S.Reset() token = token + 1; set({}) end
 function S.Busy() return state.step == "quoting" or state.step == "confirm" or state.step == "buying" end
 
 local function fail(msg)
+  log("FAILED: " .. msg)
   token = token + 1
-  set({ step = "failed", message = msg, id = state.id, name = state.name, kind = state.kind })
+  set({ step = "failed", message = msg, id = state.id, name = state.name, kind = state.kind, qty = state.qty, total = state.total })
 end
 
 -- Step 1 (stackable items): ask the server for a price quote for `qty` units.
-function S.BuyCommodity(itemID, qty, name)
+function S.BuyCommodity(itemID, qty, name, expectedTotal)
   if S.Busy() then return false, "A purchase is already in progress." end
   qty = math.floor(tonumber(qty) or 0)
   if qty < 1 then return false, "Enter a quantity of at least 1." end
@@ -44,7 +68,8 @@ function S.BuyCommodity(itemID, qty, name)
   end
   token = token + 1
   local tok = token
-  set({ step = "quoting", kind = "commodity", id = itemID, qty = qty, name = name })
+  set({ step = "quoting", kind = "commodity", id = itemID, qty = qty, name = name, expectedTotal = expectedTotal })
+  log(("quote requested: item %s x%d (expected total %s)"):format(tostring(itemID), qty, tostring(expectedTotal)))
   C_AuctionHouse.StartCommoditiesPurchase(itemID, qty)   -- must be inside the click handler
   C_Timer.After(QUOTE_TIMEOUT, function()
     if tok == token and state.step == "quoting" then fail("No price quote received. Refresh the listings and try again.") end
@@ -64,8 +89,15 @@ function S.BuyAuction(auctionID, buyout, itemID, name)
 end
 
 -- Step 2: the user has seen the final price and clicked Confirm.
-function S.Confirm()
+function S.Confirm(force)
   if state.step ~= "confirm" then return false end
+  if state.warn and not force then
+    state.notice = ("The quoted price is %d%% above what the listings showed. Hold Shift and click Confirm to buy anyway, or Cancel."):format(math.floor(state.over + 0.5))
+    log("confirm blocked by price guard (" .. state.notice .. ")")
+    notify()
+    return false
+  end
+  state.notice = nil
   if GetMoney and state.total and GetMoney() < state.total then
     fail("Not enough gold for this purchase.")
     return false
@@ -73,12 +105,14 @@ function S.Confirm()
   token = token + 1
   local tok = token
   state.step = "buying"
+  log(("confirmed: item %s x%d total %s%s"):format(tostring(state.id), state.qty or 1, tostring(state.total), force and " (forced)" or ""))
   notify()
   if state.kind == "commodity" then
     C_AuctionHouse.ConfirmCommoditiesPurchase(state.id, state.qty)   -- inside the click handler
     C_Timer.After(BUY_TIMEOUT, function()
       if tok == token and state.step == "buying" then
         fail("No confirmation received. Check your bags and the auction house before retrying.")
+        state.maybeBought = true   -- if the server's success arrives late we still report it
       end
     end)
   else
@@ -111,30 +145,52 @@ for _, ev in ipairs({ "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", 
     "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_CLOSED" }) do
   pcall(f.RegisterEvent, f, ev)
 end
+pcall(f.RegisterEvent, f, "UI_ERROR_MESSAGE")
 f:SetScript("OnEvent", function(_, event, a1, a2)
+  if event ~= "UI_ERROR_MESSAGE" or S.Busy() then log(("event %s %s %s"):format(event, tostring(a1), tostring(a2))) end
   if event == "AUCTION_HOUSE_CLOSED" then
     if S.Busy() then S.Reset() end
+  elseif event == "UI_ERROR_MESSAGE" then
+    -- the game's own red error text while we are mid-purchase: show it instead of guessing
+    local msg = a2 or a1
+    if type(msg) == "string" then
+      if state.step == "quoting" then
+        fail("The game said: " .. msg)                 -- nothing has been committed yet
+      elseif state.step == "buying" then
+        state.notice = "The game said: " .. msg        -- the purchase may still complete; do not call it failed
+        log("error while buying (not treated as failure): " .. msg)
+        notify()
+      end
+    end
   elseif event == "COMMODITY_PRICE_UPDATED" then
     -- a1 = unit price, a2 = total price (also fires if the price moves while waiting on Confirm)
     if state.kind == "commodity" and (state.step == "quoting" or state.step == "confirm") then
       local changed = state.step == "confirm" and state.total and a2 ~= state.total
       state.step, state.unit, state.total = "confirm", a1, a2
       if changed then state.priceChanged = true end
+      -- price guard: how far above the listings we saw is this quote?
+      state.warn, state.over, state.notice = false, nil, nil
+      local guard = (ns.S and ns.S("priceGuard")) or 0
+      if state.expectedTotal and state.expectedTotal > 0 and a2 and guard > 0 then
+        state.over = (a2 / state.expectedTotal - 1) * 100
+        state.warn = state.over > guard
+      end
       notify()
     end
   elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
     if state.kind == "commodity" and (state.step == "quoting" or state.step == "confirm") then
-      fail("The price is no longer available (listings changed). Refresh and try again.")
+      fail("The price is no longer available (listings changed). Refreshing the listings; try again.")
     end
   elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
-    if state.kind == "commodity" and state.step == "buying" then
+    if state.kind == "commodity" and (state.step == "buying" or (state.step == "failed" and state.maybeBought)) then
       token = token + 1
+      log("purchase succeeded")
       set({ step = "done", kind = "commodity", id = state.id, name = state.name, qty = state.qty, total = state.total,
             message = ("Bought %d x %s."):format(state.qty or 0, state.name or "item") })
     end
   elseif event == "COMMODITY_PURCHASE_FAILED" then
     if state.kind == "commodity" and state.step == "buying" then
-      fail("The purchase failed. Nothing was bought; check the auction house.")
+      fail("The purchase failed. Nothing was bought; check the auction house. Refreshing the listings.")
     end
   end
 end)
