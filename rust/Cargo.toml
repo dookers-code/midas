@@ -1,0 +1,6 @@
+# The Cargo *workspace*: one folder holding several crates that build together and share one
+# `target/` folder and one `Cargo.lock`. Today it has only the core library; the CLI and the
+# Tauri app will be added as more members later.
+[workspace]
+resolver = "2"
+members = ["midas-core"]

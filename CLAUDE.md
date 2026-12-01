@@ -34,6 +34,7 @@ The game writes SavedVariables only on `/reload` or logout.
 luac5.1 -p Midas/*.lua && for t in tests/*.lua; do lua5.1 "$t" || break; done
 python3 tests/test_portal.py
 ```
+Rust (Windows, from `rust/`): `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`.
 
 ## The Rust app (planned)
 The user is learning Rust and wants a native Windows desktop app to replace the browser portal

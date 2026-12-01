@@ -1,0 +1,10 @@
+[package]
+name = "midas-core"
+version = "0.1.0"
+edition = "2021"
+description = "Midas data model, price logic and query language, shared by the CLI and the desktop app"
+license-file = "../../LICENSE"
+publish = false   # never upload this crate to crates.io
+
+# No dependencies yet: everything in this first step uses only the standard library.
+[dependencies]
