@@ -1,0 +1,296 @@
+local _, ns = ...
+
+-- Minimal UI toolkit + main window. Panels are plain frames parented to the window's content
+-- area, so they can later be re-parented into a tab on the auction house frame.
+local UI = { panels = {}, order = {}, current = nil }
+ns.UI = UI
+
+local BACKDROP = {
+  bgFile = "Interface\\Buttons\\WHITE8x8",
+  edgeFile = "Interface\\Buttons\\WHITE8x8",
+  edgeSize = 1,
+}
+
+function UI.Box(parent, name, r, g, b, a)
+  local f = CreateFrame("Frame", name, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  if f.SetBackdrop then
+    f:SetBackdrop(BACKDROP)
+    f:SetBackdropColor(r or 0.06, g or 0.06, b or 0.08, a or 0.95)
+    f:SetBackdropBorderColor(0, 0, 0, 1)
+  else
+    local bg = f:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(r or 0.06, g or 0.06, b or 0.08, a or 0.95)
+  end
+  return f
+end
+
+function UI.Text(parent, text, template)
+  local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlight")
+  fs:SetText(text or "")
+  fs:SetJustifyH("LEFT")
+  return fs
+end
+
+function UI.Button(parent, text, w, h, onClick)
+  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  b:SetSize(w or 100, h or 22)
+  b:SetText(text or "")
+  if onClick then b:SetScript("OnClick", onClick) end
+  return b
+end
+
+function UI.EditBox(parent, w, h)
+  local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+  e:SetSize(w or 120, h or 20)
+  e:SetAutoFocus(false)
+  e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  return e
+end
+
+-- Scrolling list without Blizzard scroll templates: a fixed set of row buttons plus a data offset.
+-- opts: rowHeight, rows, build(row) creates the row's widgets, update(row, data, index) fills them.
+function UI.List(parent, opts)
+  local list = { data = {}, offset = 0, rows = {}, opts = opts }
+  local rowH = opts.rowHeight or 20
+  for i = 1, opts.rows do
+    local row = CreateFrame("Button", nil, parent)
+    row:SetHeight(rowH)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -(i - 1) * rowH)
+    row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -14, -(i - 1) * rowH)
+    local hl = row:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.08)
+    if i % 2 == 0 then
+      local stripe = row:CreateTexture(nil, "BACKGROUND")
+      stripe:SetAllPoints()
+      stripe:SetColorTexture(1, 1, 1, 0.03)
+    end
+    opts.build(row)
+    list.rows[i] = row
+  end
+
+  -- thin scrollbar track + thumb (display and click-to-jump only; the wheel does the scrolling)
+  local track = parent:CreateTexture(nil, "ARTWORK")
+  track:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
+  track:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
+  track:SetWidth(8)
+  track:SetColorTexture(1, 1, 1, 0.05)
+  local thumb = parent:CreateTexture(nil, "OVERLAY")
+  thumb:SetWidth(8)
+  thumb:SetColorTexture(1, 0.82, 0, 0.5)
+  list.thumb, list.track = thumb, track
+
+  local function visible()
+    local h = parent:GetHeight()
+    if h and h > 0 then return math.min(opts.rows, math.max(1, math.floor(h / rowH))) end
+    return opts.rows
+  end
+  local function maxOffset() return math.max(0, #list.data - visible()) end
+
+  function list:Refresh()
+    local n = #self.data
+    if self.offset > maxOffset() then self.offset = maxOffset() end
+    if self.offset < 0 then self.offset = 0 end
+    local vis = visible()
+    for i, row in ipairs(self.rows) do
+      local d = (i <= vis) and self.data[self.offset + i] or nil
+      if d then
+        row:Show()
+        opts.update(row, d, self.offset + i)
+      else
+        row:Hide()
+      end
+    end
+    local h = parent:GetHeight() or 0
+    if n > vis and h > 0 then
+      local th = math.max(20, h * vis / n)
+      local travel = h - th
+      thumb:SetHeight(th)
+      thumb:ClearAllPoints()
+      thumb:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, -travel * (self.offset / maxOffset()))
+      thumb:Show()
+    else
+      thumb:Hide()
+    end
+  end
+
+  function list:SetData(data, keepOffset)
+    self.data = data or {}
+    if not keepOffset then self.offset = 0 end
+    self:Refresh()
+  end
+
+  parent:SetScript("OnSizeChanged", function() list:Refresh() end)
+  parent:EnableMouseWheel(true)
+  parent:SetScript("OnMouseWheel", function(_, delta)
+    local step = IsShiftKeyDown() and visible() or 3
+    list.offset = list.offset - delta * step
+    list:Refresh()
+  end)
+  return list
+end
+
+---------------------------------------------------------------------------
+-- Main window
+---------------------------------------------------------------------------
+local WIDTH, HEIGHT = 780, 540
+local frame
+
+function UI.RegisterPanel(key, label, build, onShow, tick)
+  UI.panels[key] = { key = key, label = label, build = build, onShow = onShow, tick = tick }
+  UI.order[#UI.order + 1] = key
+end
+
+function UI.Select(key)
+  if not frame then return end
+  for k, p in pairs(UI.panels) do
+    if p.frame then p.frame:SetShown(k == key) end
+    if p.tab then
+      if k == key then p.tab:Disable() else p.tab:Enable() end
+    end
+  end
+  local p = UI.panels[key]
+  if not p then return end
+  if not p.frame then
+    p.frame = CreateFrame("Frame", nil, frame.content)
+    p.frame:SetAllPoints()
+    p.build(p.frame)
+  end
+  p.frame:Show()
+  UI.current = key
+  if p.onShow then p.onShow(p.frame) end
+end
+
+local function build()
+  frame = UI.Box(UIParent, "MidasFrame", 0.04, 0.04, 0.06, 0.97)
+  frame:SetSize(WIDTH, HEIGHT)
+  frame:SetFrameStrata("HIGH")
+  frame:SetMovable(true)
+  frame:EnableMouse(true)
+  frame:SetClampedToScreen(true)
+  local pos = MidasDB.settings and MidasDB.settings.pos
+  if pos then frame:SetPoint(pos[1], UIParent, pos[1], pos[2], pos[3]) else frame:SetPoint("CENTER") end
+
+  local title = UI.Text(frame, "|cffffd100Midas|r", "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 14, -10)
+  frame.title = title
+
+  -- drag by the title strip
+  local drag = CreateFrame("Frame", nil, frame)
+  drag:SetPoint("TOPLEFT"); drag:SetPoint("TOPRIGHT", -30, 0); drag:SetHeight(32)
+  drag:EnableMouse(true)
+  frame.drag = drag
+  drag:RegisterForDrag("LeftButton")
+  drag:SetScript("OnDragStart", function() frame:StartMoving() end)
+  drag:SetScript("OnDragStop", function()
+    frame:StopMovingOrSizing()
+    local point, _, _, x, y = frame:GetPoint()
+    MidasDB.settings = MidasDB.settings or {}
+    MidasDB.settings.pos = { point, x, y }
+  end)
+
+  local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+  frame.close = close
+
+  local content = UI.Box(frame, nil, 0.08, 0.08, 0.1, 1)
+  content:SetPoint("TOPLEFT", 10, -68)
+  content:SetPoint("BOTTOMRIGHT", -10, 10)
+  frame.content = content
+
+  local x = 12
+  for _, key in ipairs(UI.order) do
+    local p = UI.panels[key]
+    p.tab = UI.Button(frame, p.label, 110, 24, function() UI.Select(key) end)
+    p.tab:SetPoint("TOPLEFT", x, -38)
+    x = x + 114
+  end
+
+  -- one-second ticker for panels that show ages / countdowns
+  local acc = 0
+  frame:SetScript("OnUpdate", function(_, dt)
+    acc = acc + dt
+    if acc < 1 then return end
+    acc = 0
+    local p = UI.current and UI.panels[UI.current]
+    if p and p.tick and p.frame and p.frame:IsShown() then p.tick(p.frame) end
+  end)
+
+  tinsert(UISpecialFrames, "MidasFrame")
+  frame:Hide()
+end
+
+-- Layout differs when docked into another frame (no title strip, tabs and content sit higher).
+local function layout(docked)
+  local tabY = docked and -6 or -38
+  local x = 12
+  for _, key in ipairs(UI.order) do
+    local p = UI.panels[key]
+    if p.tab then
+      p.tab:ClearAllPoints()
+      p.tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, tabY)
+      x = x + 114
+    end
+  end
+  frame.content:ClearAllPoints()
+  frame.content:SetPoint("TOPLEFT", 10, docked and -36 or -68)
+  frame.content:SetPoint("BOTTOMRIGHT", -10, 10)
+  frame.title:SetShown(not docked)
+  frame.drag:SetShown(not docked)
+  frame.close:SetShown(not docked)
+end
+
+local function setSpecial(on)
+  for i = #UISpecialFrames, 1, -1 do
+    if UISpecialFrames[i] == "MidasFrame" then table.remove(UISpecialFrames, i) end
+  end
+  if on then tinsert(UISpecialFrames, "MidasFrame") end
+end
+
+-- Dock as an overlay on a host frame's content area (used for the auction house tab).
+function UI.Dock(host, key)
+  if not frame then build() end
+  UI.docked = host
+  frame:SetParent(host)
+  frame:SetFrameStrata(host:GetFrameStrata())
+  frame:SetFrameLevel(host:GetFrameLevel() + 50)
+  frame:ClearAllPoints()
+  -- start just under the AH title bar so Blizzard's own sub-tabs and refresh icon are covered
+  frame:SetPoint("TOPLEFT", host, "TOPLEFT", 3, -26)
+  frame:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -3, 3)
+  setSpecial(false)   -- Escape should close the auction house, not just our overlay
+  layout(true)
+  frame:Show()
+  UI.Select(key or UI.current or UI.order[1])
+  if UI.onDockChanged then UI.onDockChanged(true) end
+end
+
+function UI.Undock(hide)
+  if not frame or not UI.docked then return end
+  UI.docked = nil
+  frame:SetParent(UIParent)
+  frame:SetFrameStrata("HIGH")
+  frame:ClearAllPoints()
+  frame:SetSize(WIDTH, HEIGHT)
+  local pos = MidasDB.settings and MidasDB.settings.pos
+  if pos then frame:SetPoint(pos[1], UIParent, pos[1], pos[2], pos[3]) else frame:SetPoint("CENTER") end
+  setSpecial(true)
+  layout(false)
+  frame:SetShown(not hide)
+  if UI.onDockChanged then UI.onDockChanged(false) end
+end
+
+function UI.Toggle(key)
+  if not frame then build() end
+  if UI.docked then UI.Undock(true); return end
+  if frame:IsShown() and (not key or key == UI.current) then
+    frame:Hide()
+  else
+    frame:Show()
+    UI.Select(key or UI.current or UI.order[1])
+  end
+end
+
+function UI.Frame() return frame end

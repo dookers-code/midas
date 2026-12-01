@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: Midas
+## Notes: Personal gold-making toolkit
+## Author: me
+## Version: 0.0.1
+## SavedVariables: MidasDB
+
+Core.lua
+Settings.lua
+Probe.lua
+Prices.lua
+Scanner.lua
+Tooltip.lua
+UI.lua
+UI_Scan.lua
+UI_Prices.lua
+UI_Auctions.lua
+UI_Settings.lua
+UI_AHTab.lua

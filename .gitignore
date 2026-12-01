@@ -1,0 +1,9 @@
+# your scan history and anything generated from game data
+midas.sqlite
+*.sqlite-journal
+__pycache__/
+*.pyc
+
+# reference material and scratch
+reference/
+*.bak

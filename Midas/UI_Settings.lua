@@ -1,0 +1,52 @@
+local _, ns = ...
+local UI = ns.UI
+
+local panel = {}
+
+local function labeled(f, text, y)
+  local fs = UI.Text(f, text, "GameFontNormal")
+  fs:SetPoint("TOPLEFT", 16, y)
+  return fs
+end
+
+UI.RegisterPanel("settings", "Settings", function(f)
+  labeled(f, "Undercut amount (copper)", -20)
+  panel.undercut = UI.EditBox(f, 80, 20)
+  panel.undercut:SetPoint("TOPLEFT", 260, -18)
+  panel.undercut:SetNumeric(true)
+  local h1 = UI.Text(f, "How far below the lowest competing price to post. 0 = match it (useful if ties favour the newest listing).", "GameFontHighlightSmall")
+  h1:SetPoint("TOPLEFT", 16, -42); h1:SetTextColor(0.7, 0.7, 0.7); h1:SetWidth(720)
+
+  labeled(f, "Stale data after (hours)", -76)
+  panel.stale = UI.EditBox(f, 80, 20)
+  panel.stale:SetPoint("TOPLEFT", 260, -74)
+  panel.stale:SetNumeric(true)
+  local h2 = UI.Text(f, "Scan data older than this is shown dimmed in tooltips and the price list.", "GameFontHighlightSmall")
+  h2:SetPoint("TOPLEFT", 16, -98); h2:SetTextColor(0.7, 0.7, 0.7); h2:SetWidth(720)
+
+  panel.tip = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+  panel.tip:SetPoint("TOPLEFT", 12, -126)
+  local tl = UI.Text(f, "Show Midas info in item tooltips", "GameFontNormal")
+  tl:SetPoint("LEFT", panel.tip, "RIGHT", 4, 0)
+
+  local save = UI.Button(f, "Save", 100, 24, function()
+    ns.SetS("undercut", tonumber(panel.undercut:GetText()) or ns.defaults.undercut)
+    local h = tonumber(panel.stale:GetText())
+    ns.SetS("staleHours", (h and h > 0) and h or ns.defaults.staleHours)
+    ns.SetS("tooltip", panel.tip:GetChecked() and true or false)
+    ns.Print("settings saved")
+  end)
+  save:SetPoint("TOPLEFT", 16, -170)
+
+  local reset = UI.Button(f, "Reset to defaults", 140, 24, function()
+    MidasDB.settings = { pos = MidasDB.settings and MidasDB.settings.pos }
+    panel.undercut:SetText(tostring(ns.S("undercut")))
+    panel.stale:SetText(tostring(ns.S("staleHours")))
+    panel.tip:SetChecked(ns.S("tooltip"))
+  end)
+  reset:SetPoint("LEFT", save, "RIGHT", 10, 0)
+end, function()
+  panel.undercut:SetText(tostring(ns.S("undercut")))
+  panel.stale:SetText(tostring(ns.S("staleHours")))
+  panel.tip:SetChecked(ns.S("tooltip"))
+end)
