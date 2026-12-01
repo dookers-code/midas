@@ -74,6 +74,8 @@ Roughly in the order they would be most useful. None of these are built.
 9. **Price formulas** (TSM-style custom prices such as `min(avgprice*1.2, craftcost)`).
 10. **Destroying helper**: milling / prospecting / disenchanting value vs selling.
 11. **Charts**: price history graphs per item from the SQLite history.
+12. **Offline AH snapshots from Blizzard's web API** (below). Price history keeps growing while the game is closed.
+    Planned for after the Rust app is finished.
 
 ## Idea: the character half of the portal
 Inspired by a friend's TSM Viewer (a local web page showing all of his characters). This is an *idea list*, not a
@@ -100,3 +102,30 @@ copy of anything: it is designed from scratch around Midas's own data.
 
 **Rough size:** the addon snapshot is small (one module plus a slash command); the portal pages are a few
 hundred lines on top of what exists. "Inventory across alts" (already on the wish list) is the same data and a natural first step.
+
+## Idea: offline auction snapshots from Blizzard's web API
+Blizzard's Game Data API serves a snapshot of every auction on an auction house, refreshed about once an hour,
+without the game running. It is official and allowed (unlike automating the client). Planned for **after the Rust
+app is finished**, as part of it.
+
+**What is known (community reports from late November 2026, not yet in Blizzard's docs; verify first):**
+- Forever has no realms in the API. Auction houses sit under **rulesets**, in namespace `dynamic-forever-{region}`:
+  `/data/wow/ruleset/{id}/auctions/` lists the houses, and each house has its own items and commodities endpoints.
+- The Classic paths (`/data/wow/auctions/commodities`, connected realms) return 404 for Forever.
+- Each ruleset lists the same 15 house IDs, and one set is always empty, so the ruleset/house mapping is still unclear.
+  Midas's AH key (`6933|1|Alliance`) may map onto these IDs; unconfirmed.
+- The Forever item endpoint 404s for many item IDs (43% in one report), so names should fall back to Midas's own
+  `names` cache.
+- Access needs a free developer client at develop.battle.net (client ID + secret, OAuth "client credentials" flow).
+- References: [Forever API notes (wowdb)](http://wowdb.dev/forever-api),
+  [Blizzard forum thread](https://us.forums.blizzard.com/en/blizzard/t/wow-forever-api-what-works-so-far-plus-a-ts-client/60334).
+
+**What it would be (in the Rust app):**
+1. A probe command that fetches the house index and one house's auctions, and prints what really comes back.
+2. A scheduled fetch (hourly) that archives each snapshot into `midas.sqlite` as a scan with `mode = "api"`, so
+   charts, trends and market values cover the hours the game was closed.
+3. In-game scans stay the source for "right now" prices when buying and posting; the API snapshot is an hour old
+   at best.
+
+**Rust it would teach:** HTTP requests (`reqwest`), async code (`tokio`), OAuth tokens, keeping the client
+secret out of git (a local config file).
