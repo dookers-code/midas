@@ -80,10 +80,15 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
 - `midas-core` also has `query` (the search language: words, `field op value` filters, `g:` groups; category
   words are reported, not applied) and `data` (merges accounts like the portal, builds one row per item with market
   value and 7-day trend, item price points, group resolution, search with the portal's sort rules).
-- `midas-cli`: the `midas` command (`midas stats`, `midas search`, with clap). Defaults to the Windows game folder;
-  `WOW_DIR` overrides.
-- Its output must match the Python portal. `midas stats` was checked against `ingest.load_saved` on real data, and
-  `midas search --tsv` against `Data.search` on 17 queries (identical, with SQLite history left out on both sides).
+- `archive` reads and writes the same `midas.sqlite` format as `tools/ingest.py` (same schema and migrations,
+  same skip-if-time-exists rule, same server-ID fix for old keys). `data::load` mirrors the portal's loading:
+  archive history first, then scans still waiting in `Midas.lua` whose time isn't archived; problems become
+  warnings, not failures.
+- `midas-cli`: the `midas` command (`stats`, `search`, `archive`, with clap). Defaults to the Windows game folder
+  (`WOW_DIR` overrides) and to `midas.sqlite` at the repo root (`MIDAS_DB` or `--db` override). Only `archive` writes.
+- Its output must match the Python portal. Checked on real data: `midas stats` against `ingest.load_saved`;
+  `midas search --tsv` against `Data.search` on 17 queries with `midas.sqlite` on both sides (identical, trends
+  included); `midas archive` against `ingest.archive` filling empty databases (identical rows, context and types).
 
 ## How the main features work
 

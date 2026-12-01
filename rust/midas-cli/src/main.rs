@@ -5,9 +5,11 @@
 //! midas stats <path>                   summary of one SavedVariables file
 //! midas search herb mv>5g              search, same language as the Prices tab and the portal
 //! midas search g:herbs --sort mv --desc
+//! midas archive                        add new scans from Midas.lua to midas.sqlite (like tools/ingest.py)
 //! ```
+//! `--db <path>` picks the scan archive for any command (default: MIDAS_DB, or midas.sqlite in the repo).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +19,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 // `use` brings names from another crate or module into scope, so we can write `load_file`
 // instead of `midas_core::saved::load_file`. (Cargo turns the `-` in `midas-core` into `_`.)
-use midas_core::data::{Data, SortKey};
+use midas_core::archive;
+use midas_core::data::{self, ArchiveMode, Data, LoadReport, SortKey};
 use midas_core::prices::ah_label;
 use midas_core::saved::{self, GroupEntry, MidasDb};
 
@@ -26,6 +29,10 @@ use midas_core::saved::{self, GroupEntry, MidasDb};
 #[derive(Parser)]
 #[command(name = "midas", version)]
 struct Cli {
+    /// The scan archive (default: MIDAS_DB, or midas.sqlite at the root of the repo).
+    // `global = true`: the option is accepted before or after the subcommand.
+    #[arg(long, global = true)]
+    db: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -61,6 +68,11 @@ enum Command {
         /// Tab-separated output for scripts: id, min, mv, qty, seen, trend (raw numbers, copper).
         #[arg(long)]
         tsv: bool,
+    },
+    /// Add the scans waiting in Midas.lua to the scan archive (safe to run any time; like tools/ingest.py).
+    Archive {
+        /// A Midas.lua file (default: every account's file under WOW_DIR).
+        path: Option<PathBuf>,
     },
 }
 
@@ -98,8 +110,10 @@ fn main() -> ExitCode {
     // `Cli::parse()` reads the real command line. On a mistake (unknown option, bad --sort value) it
     // prints a helpful message and exits, so the code below only ever sees valid input.
     let cli = Cli::parse();
+    let db_path = cli.db.unwrap_or_else(archive::default_path);
     match cli.command {
-        Command::Stats { path } => stats(&files_or_default(path)),
+        Command::Stats { path } => stats(&files_or_default(path), &db_path),
+        Command::Archive { path } => archive_scans(&files_or_default(path), &db_path),
         Command::Search {
             query,
             ah,
@@ -118,6 +132,7 @@ fn main() -> ExitCode {
                 tsv,
             },
             &files_or_default(file),
+            &db_path,
         ),
     }
 }
@@ -130,26 +145,43 @@ fn files_or_default(path: Option<PathBuf>) -> Vec<PathBuf> {
     }
 }
 
-/// Load every file (reporting the ones that fail) and build the searchable data.
-fn load(files: &[PathBuf]) -> Option<Data> {
-    if files.is_empty() {
-        eprintln!(
-            "No Midas.lua found under {}. /reload in game, or set WOW_DIR.",
-            saved::wow_dir().display()
-        );
+/// Load the saved files and the archive, print any warnings, and build the searchable data.
+/// `None` when no SavedVariables file could be loaded at all.
+fn load(files: &[PathBuf], db_path: &Path, mode: ArchiveMode) -> Option<(Data, LoadReport)> {
+    let (data, report) = data::load(files, db_path, mode, unix_now());
+    for w in &report.warnings {
+        eprintln!("note: {w}");
+    }
+    if report.files_loaded == 0 {
         return None;
     }
-    let mut dbs = Vec::new();
-    for path in files {
-        match saved::load_file(path) {
-            Ok(db) => dbs.push(db),
-            Err(e) => eprintln!("error: {e}"),
-        }
+    Some((data, report))
+}
+
+/// `midas archive`: add new scans to the archive and say what's in it now.
+fn archive_scans(files: &[PathBuf], db_path: &Path) -> ExitCode {
+    let Some((_, report)) = load(files, db_path, ArchiveMode::AddNewScans) else {
+        return ExitCode::FAILURE;
+    };
+    println!(
+        "added {} new scan(s) to {}",
+        report.archived,
+        db_path.display()
+    );
+    if let Some(info) = report.archive {
+        print_archive_info(&info, unix_now());
     }
-    if dbs.is_empty() {
-        return None;
-    }
-    Some(Data::from_saved(dbs, unix_now()))
+    ExitCode::SUCCESS
+}
+
+fn print_archive_info(info: &archive::ArchiveInfo, now: i64) {
+    println!(
+        "  archive: {} scans, {} item prices, oldest {}, newest {}",
+        info.scans,
+        info.prices,
+        ago(info.oldest, now),
+        ago(info.newest, now)
+    );
 }
 
 /// How to show search results (grouped in a struct so `search` doesn't need a long argument list).
@@ -160,8 +192,15 @@ struct SearchOptions {
     tsv: bool,
 }
 
-fn search(text: &str, ah: Option<&str>, opts: SearchOptions, files: &[PathBuf]) -> ExitCode {
-    let Some(data) = load(files) else {
+fn search(
+    text: &str,
+    ah: Option<&str>,
+    opts: SearchOptions,
+    files: &[PathBuf],
+    db_path: &Path,
+) -> ExitCode {
+    // Searching never writes: run `midas archive` to add new scans.
+    let Some((data, _)) = load(files, db_path, ArchiveMode::ReadOnly) else {
         return ExitCode::FAILURE;
     };
     let now = unix_now();
@@ -247,7 +286,23 @@ fn ago_short(time: i64, now: i64) -> String {
 }
 
 /// Load each file and print a summary. Fails if no file could be loaded.
-fn stats(files: &[PathBuf]) -> ExitCode {
+fn stats(files: &[PathBuf], db_path: &Path) -> ExitCode {
+    // The archive first. `match` with a nested pattern: `Ok(Some(con))` only matches when opening
+    // worked *and* the file existed.
+    match archive::open_read_only(db_path) {
+        Ok(Some(con)) => match archive::info(&con) {
+            Ok(info) => {
+                println!("{}", db_path.display());
+                print_archive_info(&info, unix_now());
+            }
+            Err(e) => eprintln!("error reading {}: {e}", db_path.display()),
+        },
+        Ok(None) => println!(
+            "no scan archive at {} yet (midas archive creates it)",
+            db_path.display()
+        ),
+        Err(e) => eprintln!("error opening {}: {e}", db_path.display()),
+    }
     if files.is_empty() {
         eprintln!(
             "No Midas.lua found under {}. /reload in game, or set WOW_DIR.",
