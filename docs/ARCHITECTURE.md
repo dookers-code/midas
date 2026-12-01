@@ -1,0 +1,123 @@
+# Architecture
+
+## Big picture
+```
+ game (Lua addon "Midas")                    your machine (WSL)
+ ┌──────────────────────────────┐            ┌───────────────────────────┐
+ │ scan AH → price DB, listings │  /reload   │ tools/ingest.py           │
+ │ groups, shopping, posting    │ ─────────► │  SavedVariables/Midas.lua │
+ │ UI + tooltips                │ SavedVars  │   → midas.sqlite (history)│
+ └──────────────────────────────┘            └───────────────────────────┘
+```
+Addons cannot touch the network or arbitrary files. The game writes `SavedVariables/Midas.lua` (the global table
+`MidasDB`) only on `/reload` or logout; `tools/ingest.py` parses that file and archives scans to SQLite.
+
+All addon files share one private table (`local _, ns = ...`). **Load order is defined by `Midas.toc`**; functions are
+looked up on `ns` at call time, so only top-level code (registering panels, hooking events) depends on order.
+
+## Modules (in load order)
+| File | Role |
+|---|---|
+| `Core.lua` | Creates `MidasDB`, `ns.Print`, the `/midas` slash command |
+| `Settings.lua` | Setting defaults (`ns.defaults`), `ns.S(key)` / `ns.SetS(key, v)` |
+| `Probe.lua` | `/midas probe` (which API functions/enums exist, deposits per duration), `/midas ahframe` (AH frame dump) |
+| `Prices.lua` | Per-AH price database: `UpdatePrices`, `MarketValue`, `Trend`, `LookupItem`, listings store, money/age/number formatting, one-time key migration |
+| `Scanner.lua` | AH identity/context, **full scan** (`ReplicateItems`), **quick scan** (browse), scan snapshots, progress hooks |
+| `LiveSearch.lua` | Runner that searches a list of items live, one throttled query each (modes `fast` browse / `full` per-item listings) |
+| `Shop.lua` | Purchase state machine (quote → confirm → buy), price guard, game-error capture |
+| `Post.lua` | Posting helpers (money parsing, suggested price, warnings, duration detection, item kind, sellable check) and the post state machine |
+| `Tooltip.lua` | Item tooltip lines (AH price, lowest, trend, Shift total) and the Shift refresh |
+| `Search.lua` | Item classification (class/subclass) and the query language |
+| `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
+| `UI.lua` | UI toolkit and the main window (below) |
+| `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Settings.lua` | One tab each |
+| `UI_AHTab.lua` | The "Midas" button on the auction house frame; docks the main window over the AH |
+
+## Saved data (`MidasDB`)
+| Key | Shape | Purpose |
+|---|---|---|
+| `prices[ahKey][itemID]` | `{ m, q, t, st, h = {…}, ht = {…} }` | `m` latest lowest unit price, `q` quantity, `t` last seen, `h` recent price samples (oldest first, max 14, ≥6 h apart), `ht` the time of each sample, `st` time of the newest sample |
+| `listings[ahKey][itemID]` | `{ t, k, l = {{p,q,o,a}…} }` | Latest live listings (top 15): price, quantity, owner, auction id; `k` = `"commodity"` or `"item"`. Pruned after 3 days |
+| `scans[]` | `{ time, realm, ctx, rows, mode, items[itemID] = {min,qty,n} }` | Recent scan snapshots (last 12) waiting to be ingested. `mode` = `full`, `quick`, `live-*` |
+| `lastScan[ahKey]` | `{ full, quick, zone, quickRows }` | Times of the last scans and the row count of the last quick scan (for progress estimates) |
+| `names[itemID]` | string | Item-name cache (names load lazily) |
+| `groups[]` | `{ name, created, entries = {{type="item",id}, {type="query",text}} }` | Groups |
+| `settings` | table | Only values the user changed (plus window position `pos`) |
+| `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |
+| `log`, `shopLog`, `postLog` | arrays of strings (capped) | Diagnostics; **the first thing to read when something fails** |
+| `probe`, `ahFrame`, `browseFunctions`, `lastRawSample` | | Output of the probe commands |
+
+### The AH key
+`serverID|gameMode|Neutral-or-faction`, e.g. `6933|1|Alliance`. Each AH is its own market. Faction AHs are shared by all
+cities of that faction; Gadgetzan/Everlook/Booty Bay form the shared "Neutral" AH. `serverID` is read from the
+**player's own GUID**: the server field inside NPC GUIDs is a *layer* id and changes between visits (using it once
+split one AH into several price tables).
+
+### SQLite (`midas.sqlite`, created by `tools/ingest.py`)
+- `scans(id, time, realm, rows, ctx, mode)` with `UNIQUE(time, realm)`; `realm` is the AH key, `ctx` the JSON context.
+- `prices(scan_id, item_id, min_buyout, quantity, num_auctions)` with primary key `(scan_id, item_id)`.
+- Ingest skips scans whose timestamp already exists, so it is safe to run repeatedly. It normalises older scans'
+  server id to the real one.
+
+## How the main features work
+
+### Scanning
+- **Full scan:** `C_AuctionHouse.ReplicateItems()`; the game then fires `REPLICATE_ITEM_LIST_UPDATE` **many times**, so the
+  scanner starts one processing pass one second after the first event. Processing is chunked (1,500 rows per frame).
+  Aggregates per item: lowest unit buyout, total quantity, auction count.
+- **Quick scan:** `SendBrowseQuery` with an empty search, paging with `RequestMoreBrowseResults` while the search
+  throttle allows; rows are item keys (about 3.9 per item), each with lowest price and total quantity.
+- Both write a snapshot to `MidasDB.scans` and update the price DB (`ns.UpdatePrices`).
+
+### Prices, market value, trend
+`UpdatePrices` keeps at most one sample per 6 hours (a rescan inside that window refreshes the latest sample).
+`MarketValue(h)` averages the samples within a factor of two of their median. `Trend(rec, days)` compares the latest
+price with the oldest *timestamped* sample inside the window (needs two samples ≥ 6 h apart).
+
+### Search language (`Search.lua`)
+Space-separated terms, all must match: name words, `mv>5g`, `min<50s`, `qty>100`, `age<2d`, `id=2447`,
+`t:herb` (category or type), `c:` (category), `s:` (type), `g:groupname`. Money accepts `g/s/c`, ages `m/h/d`.
+Category data comes from `C_Item.GetItemInfoInstant`, so it works without loading items.
+
+### Groups
+A group is a list of entries: a specific item or a **saved search** (same language as above). `Groups.Resolve`
+turns a group into item ids against the current price data, so saved searches follow new scans.
+
+### Live search (`LiveSearch.lua`)
+Takes a list of item ids and queries each with `SendSearchQuery` (waiting for `IsThrottledMessageSystemReady`, with
+per-item timeouts), reading `COMMODITY_SEARCH_RESULTS_UPDATED` / `ITEM_SEARCH_RESULTS_UPDATED`. Results update the
+price DB and store the top 15 listings. Mode `fast` (browse by exact name) exists but is **unreliable**; the UI uses `full`.
+
+### Shopping and buying (`UI_Shopping.lua`, `Shop.lua`)
+Resolve a group/filter → live search every item → show all listings sorted by price vs market. Buying stackable items:
+`StartCommoditiesPurchase` (quote) → the user sees the exact total → `ConfirmCommoditiesPurchase`. States:
+`idle → quoting → confirm → buying → done | failed`. The **price guard** compares the quote with what the listings
+we saw would cost (`Shop.LadderCost`) and requires Shift on Confirm if it is more than the setting % above.
+
+### Posting (`UI_Post.lua`, `Post.lua`)
+Select a bag item → `Post.Kind` asks the game (by item location) whether it is a *commodity* or a single *item* →
+`CheckSellable` → a live search shows the competition and suggests a price → warnings are computed continuously →
+`Post.Submit` makes the protected call (`PostCommodity` or `PostItem`, bid = buyout) → success is detected by the
+items leaving the bags (polling), because the return value and events are not reliable (see CLIENT-NOTES).
+
+### The UI toolkit (`UI.lua`)
+No Blizzard scroll templates: `UI.List` is a virtual list (a few row buttons + an offset, mouse wheel scrolling,
+a thin scrollbar). Also `UI.Menu` (popup list), `UI.Prompt` (text input dialog), `UI.Confirm` (warning dialog),
+`UI.Box`, `UI.Button`, `UI.EditBox`, `UI.Text`. Panels register with `UI.RegisterPanel(key, label, build, onShow, tick)`
+and build lazily. The main window can **dock** into another frame (`UI.Dock/Undock`), which is how the AH tab works.
+
+## Tests (`tests/`)
+| File | Covers |
+|---|---|
+| `test_search.lua` | Query language, item classification, money formatting |
+| `test_prices.lua` | Sample timestamps, trimming, trend, legacy records, number formatting |
+| `test_groups.lua` | Group model, saved searches, pasted names, bag stacks |
+| `test_live.lua` | Live search runner: throttling, timeouts, cancel, summaries |
+| `test_shop.lua` | Purchase state machine, price guard, game errors, call ordering |
+| `test_post.lua` | Money parsing, suggestions, warnings, duration detection, item kind, post state machine |
+| `test_tooltip.lua` | Tooltip content, trend colours, Shift line (no layout shift), Shift refresh |
+| `ui_smoke.lua` | Loads all files in TOC order, builds every tab, scripted end-to-end flows against a fake auction house |
+
+Conventions that paid off: after writing a test, **break the code on purpose** (a "mutation") and confirm the test
+fails; keep stubs faithful to the real client (e.g. fake edit boxes fire `OnTextChanged` on `SetText`, post calls
+return `false`, `GetItemCommodityStatus` takes an item *location*).

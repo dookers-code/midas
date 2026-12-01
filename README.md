@@ -1,32 +1,66 @@
 # Midas
 
-Personal gold-making addon for the WoW "forever" client (product `wowf`, Interface 16001),
-plus a small toolchain for keeping scan history outside the game.
+A personal gold-making addon for the World of Warcraft **"forever" client** (product `wowf`, Interface 16001),
+plus a small toolchain that keeps scan history outside the game. Think "a TSM-style toolkit, written from
+scratch": scan the auction house, track prices and trends, build item groups, shop, and post auctions from your bags.
 
-## Layout
-- `Midas/` is the addon. It is Lua 5.1 only (no `//`, `goto`, `continue`).
-- `tools/deploy.sh` copies the addon into the game's `Interface/AddOns` folder.
-- `tools/ingest.py` reads `SavedVariables/Midas.lua` and appends new scans to `midas.sqlite`.
+**Status:** personal project, in daily use. Most features are verified in the real game; see
+[docs/FEATURES.md](docs/FEATURES.md) for exactly what is verified, what is only tested in simulation, and what is
+still an idea.
 
-## Workflow
-1. Edit the addon, then run `tools/deploy.sh` and `/reload` in game.
-2. Scan at an auction house (`/midas`, Scan tab), then `/reload` to flush SavedVariables to disk.
-3. Run `tools/ingest.py` to add the scans to the SQLite history.
+## Documentation
+| Document | What it covers |
+|---|---|
+| [docs/FEATURES.md](docs/FEATURES.md) | What exists (with verification status), known gaps, and the roadmap/ideas list |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, saved-data model, how scanning, prices, groups, shopping and posting work, the SQLite schema, the tests |
+| [docs/CLIENT-NOTES.md](docs/CLIENT-NOTES.md) | Verified facts and gotchas about this game client's API, plus a troubleshooting guide. **Read this before changing anything that talks to the auction house.** |
 
-Set `WOW_DIR` if the game is not at `/mnt/d/Blizzard Games/World of Warcraft/_forever_`.
+## Requirements
+- The "forever" WoW client. This repo is developed in WSL2 with the game installed on Windows
+  (default path `/mnt/d/Blizzard Games/World of Warcraft/_forever_`; override with `WOW_DIR`).
+- For tools and tests: `python3` (standard library only), `rsync`, and `lua5.1` (`luac5.1`) for the tests.
+  `sudo apt install lua5.1` on Debian/Ubuntu.
+
+## Quick start
+```bash
+tools/deploy.sh                      # copy Midas/ into the game's Interface/AddOns folder
+# in game: /reload, open an auction house, /midas, Scan tab -> Quick scan (or Full scan)
+# then /reload once more so the game writes SavedVariables to disk
+tools/ingest.py                      # add the new scans to midas.sqlite (price history)
+```
+
+In game, **`/midas`** opens the window; at an auction house there is also a **Midas** tab on the AH frame that docks
+the same window over the AH. Tabs: **Scan, Prices, Groups, Shopping, Post, My auctions, Settings**.
+Other commands: `/midas scan`, `quick`, `price <item id or link>`, `ah`, `debug` (toggle chat output), `probe`
+(records which API functions exist, for diagnosis), `ahframe` (dumps the AH frame structure), `help`.
+
+## Everyday workflow
+1. Edit the addon in `Midas/`.
+2. `luac5.1 -p Midas/*.lua` and the tests (below), then `tools/deploy.sh`, then `/reload` in game.
+3. Scan at an auction house, `/reload`, run `tools/ingest.py` to archive the scans.
+4. If something misbehaves, see the troubleshooting section of [docs/CLIENT-NOTES.md](docs/CLIENT-NOTES.md):
+   almost every problem so far was diagnosed from `!BugGrabber.lua` and the logs inside `Midas.lua`.
 
 ## Tests
-`for t in tests/*.lua; do lua5.1 $t || break; done`, and `luac5.1 -p Midas/*.lua` for syntax.
-`tests/ui_smoke.lua` loads the whole addon against a stand-in API, builds every tab and scripts a full shop-and-buy flow. The tests stub the WoW API; in-game behaviour still has to be checked in the client.
+```bash
+luac5.1 -p Midas/*.lua                           # syntax (the game runs Lua 5.1)
+for t in tests/*.lua; do lua5.1 "$t" || break; done
+```
+The tests stub the WoW API. `tests/ui_smoke.lua` loads the whole addon in TOC order, builds every tab and scripts
+complete flows (scan, search, buy, post) against a simulated auction house. Passing tests do **not** prove the game
+agrees: several bugs only showed up in the real client. Keep the stubs faithful to the behaviours recorded in
+[docs/CLIENT-NOTES.md](docs/CLIENT-NOTES.md).
 
-## Commands
-`/midas` opens the window. Others: `scan`, `quick`, `price <item>`, `ah`, `debug`, `probe`, `ahframe`.
+## Repository layout
+```
+Midas/        the addon (Lua 5.1 only: no //, goto, continue, bit operators)
+tools/        deploy.sh (copy to the game), ingest.py (SavedVariables -> SQLite)
+tests/        unit tests, plus ui_smoke.lua (end-to-end against a simulated client)
+docs/         the documentation above
+midas.sqlite  your scan history (git-ignored; back it up yourself)
+```
 
-## Notes
-- AH identity is `serverID|gameMode|Neutral/faction`, using the player's own GUID. The server id
-  inside NPC GUIDs is a layer id and must not be used.
-- Full scans (`ReplicateItems`) have roughly a 15 minute cooldown per AH; quick scans use browse queries.
-- Auctionator and TSM are proprietary and are not used as references.
-
-## License
-All rights reserved; published for viewing only. See `LICENSE`.
+## Legal
+All rights reserved; published for viewing only (see `LICENSE`). Auctionator and TSM are proprietary and were
+deliberately **not** used as references; everything here was written from Blizzard's API documentation and from
+probing the game client directly. Not affiliated with Blizzard Entertainment.

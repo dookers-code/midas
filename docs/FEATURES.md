@@ -1,0 +1,95 @@
+# Features
+
+Status key: **Verified** = confirmed working in the real game. **Simulated** = covered by the test suite only; not
+yet seen working in the client. **Idea** = not built.
+
+## What exists
+
+### Scanning and price history
+| Feature | Status | Notes |
+|---|---|---|
+| Full scan (`ReplicateItems`) | Verified | Every auction; ~15 min cooldown per AH. 250k+ auctions process in about a second. |
+| Quick scan (browse query) | Verified | One row per item (lowest price + quantity); much less throttled. Progress bar with an estimated total. |
+| Per-AH price database | Verified | AH identity = `server|mode|Neutral/faction`. Samples at most one per 6 h, 14 kept; market value = robust average (outliers dropped). |
+| Scan history in SQLite | Verified | `tools/ingest.py`; the in-game DB only keeps recent data. |
+| Price **trend** (7-day change) | Simulated | Needs per-sample timestamps, which exist only from 2026-12-01; first real trends appear after the next day's scan. |
+
+### Tooltips
+| Feature | Status |
+|---|---|
+| `AH price`, `Lowest`, trend line, "N listed, scanned Xh ago" | Verified (layout), trend Simulated |
+| Hold **Shift**: one line swaps to the value of everything in your bags (no layout shift) | Simulated |
+| Coin icons instead of g/s/c (setting `moneyIcons`) | Verified |
+
+### Windows
+| Tab | What it does | Status |
+|---|---|---|
+| **Scan** | Full/Quick scan buttons, live status and progress, per-AH last scan, cooldown estimate | Verified |
+| **Prices** | Every scanned item with market value, lowest price, quantity, age. Category/type menus built from your data; search language (`mv>5g qty>100 age<2d t:herb g:mygroup`); sortable | Verified |
+| **Groups** | Named groups of items and **saved searches**; add from Prices results, bags (picker), pasted names/ids/links | Verified |
+| **Shopping** | Pick a group or filter, press Search: every listing of every item appears, best deals first. Click a listing, choose quantity, **Buy**, then **Confirm** (two clicks). Price guard: Confirm needs Shift if the quote is >10% above the listings you saw | Verified for stackable items; single-auction buying is **untested** |
+| **Post** | Pick an item from your bags, see the cheapest listings, set quantity / price / duration, see deposit and what you net, post. Warnings (popup) for: price below vendor, net below vendor after the AH cut, far below market (default 30%), under half the cheapest listing | Verified (stackable items and single items) |
+| **My auctions** | Your listings with undercut status, Cancel per row | Listing Verified; **Cancel untested** |
+| **Settings** | undercut, stale hours, price guard, low-price warning %, buying on/off, coin icons, tooltip on/off, purchase-quote diagnostic | Verified |
+| **AH tab** | A "Midas" tab on the auction house frame that docks the window over it | Verified (position/growth tweak Simulated) |
+
+### Safety rules built in
+- A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
+- Posting below the vendor price, or far below market, always asks for confirmation.
+- Protected game calls (buy/post) are made as the very first thing a click does; see
+  [CLIENT-NOTES.md](CLIENT-NOTES.md) for why this matters.
+
+## Known gaps
+- Single-auction (non-stackable) **buying** uses `PlaceBid` and has never been tried in game.
+- **Cancel auction** (My auctions) has never been tried in game; it needs the same "call first in the click" rule.
+- Posting is one item at a time; no bulk "post everything in this group".
+- The "Lowest" figure is the single cheapest listing, not quantity-weighted ("what would 20 cost").
+- Item names are only available once the client has loaded them (trickled in the background), so name search
+  improves over the first minutes.
+- No tracking of other characters, sales history or crafting yet (see roadmap).
+
+## Roadmap / ideas
+Roughly in the order they would be most useful. None of these are built.
+
+1. **Cancel + repost undercut auctions** (verify Cancel first; then "cancel all undercut" as separate clicks, since
+   protected calls need one real click each).
+2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
+   group and post it item by item with one click each.
+3. **Character portal** (below).
+4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
+5. **Crafting profit**: read recipes from the trade skill UI, price reagents from the price DB, show profit per
+   craft and a crafting queue.
+6. **Mailing**: send items to alts by group, with the mailbox open.
+7. **Sniper / alerts**: flag listings far below market during a quick scan.
+8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder.
+9. **Price formulas** (TSM-style custom prices such as `min(avgprice*1.2, craftcost)`).
+10. **Destroying helper**: milling / prospecting / disenchanting value vs selling.
+11. **Charts**: price history graphs per item from the SQLite history.
+
+## Idea: a local "character portal"
+Inspired by a friend's TSM Viewer (a local web page showing all of his characters). This is an *idea list*, not a
+copy of anything: it is designed from scratch around Midas's own data.
+
+**What it would show**
+- **Overview:** total gold across characters, inventory value (priced from Midas's AH data), gold on the AH,
+  a card per character (gold, item value, active auctions, professions and skill levels).
+- **Gold history** chart per character and in total.
+- **Most valuable holdings** across all characters, and an **Inventory** search ("where is my Peacebloom?").
+- Later: **Ledger** (sales vs purchases) and **Crafting** pages once those features exist.
+
+**What the addon would need to record** (new, nothing records this today):
+- A per-character snapshot saved at logout and when the bank, mail or AH are opened:
+  `name, realm, class, faction, level, money, time`, item counts for **bags / bank / mail / own auctions**, and
+  professions with skill ranks. SavedVariables are account-wide, so one `MidasDB.chars[...]` table can hold all alts.
+- A gold history list (sampled on login/logout) per character.
+- Data is only as fresh as the last time that character was logged in (and opened its bank/mail).
+
+**What the tool would be**
+- `tools/portal.py`: Python standard library only (`http.server` + `sqlite3`), binding to `127.0.0.1` so it is local
+  only. It would ingest the character snapshots into SQLite (alongside the scan history), price items with the
+  newest AH price, and serve a single page with the views above. From WSL it is reachable from a Windows browser
+  at `http://127.0.0.1:<port>`. Charts can be drawn with plain SVG/canvas, so no external libraries or network are needed.
+- It could watch the SavedVariables file and reload itself whenever the game writes it.
+
+**Rough size:** the addon snapshot is small (one module plus a slash command); the portal is a medium-sized
+standalone tool. "Inventory across alts" (already on the wish list) is the same data and a natural first step.
