@@ -15,11 +15,12 @@ rust/
 │       ├── prices.rs   market value, trend, AH labels + their tests
 │       ├── saved.rs    SavedVariables/Midas.lua -> typed structs + their tests
 │       ├── query.rs    the search language: parse `herb mv>5g g:flasks`, match rows
-│       └── data.rs     rows per item, price history, groups, the search itself
+│       ├── data.rs     rows per item, price history, groups, the search itself, loading everything
+│       └── archive.rs  the scan archive midas.sqlite: read history, add new scans
 └── midas-cli/          the `midas` command
     └── src/main.rs
 ```
-Coming next: SQLite scan history, then the Tauri app.
+Coming next: the Tauri desktop app around `portal.html`.
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -32,12 +33,19 @@ cargo run -p midas-cli -- stats          # run the midas command (everything aft
 cargo run -p midas-cli --release -- stats  # same, optimized (slower to build, much faster to run)
 cargo run -p midas-cli --release -- search herb "mv>5g" --sort mv --desc  # quote words with < or >
 cargo run -p midas-cli --release -- search --help                         # every search option
+cargo run -p midas-cli --release -- archive  # add new scans from Midas.lua to midas.sqlite
 ```
-The build output goes into `rust/target/` (ignored by git). The first build compiles Lua from C
-source, so it takes a minute; after that only changed code is rebuilt.
+The build output goes into `rust/target/` (ignored by git). The first build compiles Lua and SQLite
+from C source, so it takes a minute or two; after that only changed code is rebuilt.
 
 The `midas` command finds the game at `D:\Blizzard Games\World of Warcraft\_forever_`; set `WOW_DIR`
 to point it elsewhere, or pass a file: `midas stats path\to\Midas.lua`.
+
+**Scan history** lives in `midas.sqlite` at the root of the repo (ignored by git), in the same format
+`tools/ingest.py` writes; `MIDAS_DB` or `--db <path>` points elsewhere. `search` and `stats` only read it;
+`midas archive` adds the scans waiting in `Midas.lua` (safe to run any time, nothing is added twice).
+Use one archive per machine and let one tool write to it: SQLite over a network path (like `\\wsl$`) can
+corrupt with two writers.
 
 ## Lessons
 Each PR adds one lesson here. The code itself has comments explaining each new idea where it first
@@ -146,3 +154,47 @@ Read `midas-core/src/query.rs`, then `midas-core/src/data.rs`, then the `search`
 3. In `money()` (main.rs), show copper too for small gold amounts (`1g 05s 20c`) and see which tests or
    outputs change.
 4. Add an `--ah` value that doesn't exist (`--ah Horde`) and follow in `Data::search` why you still get results.
+
+### Lesson 4: C libraries, SQL, `Result` everywhere, transactions (PR: scan history)
+Read `midas-core/src/archive.rs`, then `load` in `midas-core/src/data.rs`, then `archive_scans` and `stats` in
+`midas-cli/src/main.rs`.
+
+- **A crate that wraps C.** `rusqlite` with the `bundled` feature compiles SQLite itself into the program, so
+  there's nothing to install. It's the same idea as Lua in Lesson 2, and why the first build takes longer.
+- **SQL from Rust.** `execute` runs a statement, `query_row` reads one row, `prepare` + `query_map` reads many.
+  Values always go in through placeholders (`?1`, `params![...]`), never by pasting them into the SQL text, so
+  data can't be mistaken for SQL.
+- **`Result` all the way through.** Almost every database call can fail, so almost every line ends in `?`.
+  `query_map` gives an iterator of `Result`s, and `.collect::<Result<Vec<_>>>()` turns "many results" into
+  "one result with many values", stopping at the first error. `.optional()` (from the `OptionalExtension`
+  trait) turns "no row" into `Ok(None)`.
+- **Errors you report vs errors you stop for.** `archive.rs` returns `rusqlite::Result` and lets the caller
+  decide. `data::load` decides: it never fails as a whole, it collects problems in `LoadReport::warnings`
+  (like the Python portal), and the CLI prints them as notes.
+- **Transactions.** `con.transaction()` ... `tx.commit()`: all the inserts for a run appear together or not
+  at all. A transaction that's dropped without `commit` rolls back by itself. That's Rust's *drop*: cleanup
+  code that runs when a value goes out of scope.
+- **`&mut` for writing.** `archive(con: &mut Connection, ...)` needs a mutable borrow because starting a
+  transaction changes the connection's state. Reading (`load_history(con: &Connection, ...)`) only needs `&`.
+- **Compile-time values.** `env!("CARGO_MANIFEST_DIR")` is filled in by the compiler, which is how the default
+  database path finds the repo root. `ancestors().nth(2)` walks two folders up.
+- **Nested patterns.** `Ok(Some(con)) => ...` matches "opening worked *and* the file existed" in one arm.
+- **Modules that use each other.** `data` uses `archive`, and `archive` uses `data::History`. Within one crate
+  that's fine.
+
+**Checked against Python** (scratch scripts, not in the repo):
+- **Archiving:** `midas archive` and `ingest.archive` each filled an empty database from your real
+  `Midas.lua`. Both added 12 scans and 83,466 item prices, and every row, the stored context and even the
+  SQLite column types were identical.
+- **Search with history:** the 17-query comparison from Lesson 3, now with `midas.sqlite` on both sides,
+  is identical again. That includes every 7-day trend.
+
+**Try it yourself**
+1. `midas stats` shows the archive summary. Then `/reload` in game after a scan, run `midas archive`, and
+   watch the count grow.
+2. Write a `midas history <item id>` command that prints every archived price of one item (hint:
+   `Data::item_points` already returns them, oldest first).
+3. Make `archive()` return the number of *item prices* added as well as scans (hint: return a tuple or a
+   small struct).
+4. Remove `tx.commit()?;` and run the tests. Which fail, and why? (Look up what happens when a `Transaction`
+   is dropped.)

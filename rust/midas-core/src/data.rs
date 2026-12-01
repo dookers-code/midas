@@ -1,13 +1,16 @@
 //! Everything the portal shows, built from the saved data: one searchable [`Row`] per item and AH, price
 //! history per item, and the search itself. A port of the `Data` class in `tools/portal.py`.
 //!
-//! History comes from the scans still waiting in `Midas.lua` (and, from step 4, from `midas.sqlite`).
+//! History comes from the scan archive (`midas.sqlite`, see [`crate::archive`]) plus the scans still
+//! waiting in `Midas.lua`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
+use crate::archive::{self, ArchiveInfo};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::{self, Row};
-use crate::saved::{Group, GroupEntry, ItemId, MidasDb, Scan};
+use crate::saved::{self, Group, GroupEntry, ItemId, MidasDb, Scan};
 
 /// One item's numbers in one scan.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,7 +59,12 @@ impl History {
         }
     }
 
-    /// Add a point that came from somewhere else (the SQLite archive, in step 4).
+    /// Remember that a scan with this time is already in (from the archive), without adding points.
+    pub fn mark_scan(&mut self, time: i64) {
+        self.seen_scans.insert(time);
+    }
+
+    /// Add a point that came from somewhere else (the SQLite archive).
     pub fn add_point(&mut self, label: &str, id: ItemId, point: HistPoint) {
         self.seen_scans.insert(point.time);
         self.points
@@ -108,6 +116,9 @@ pub fn merge(dbs: Vec<MidasDb>) -> MidasDb {
         if db.active_ah.is_some() {
             out.active_ah = db.active_ah;
         }
+        if db.server_id.is_some() {
+            out.server_id = db.server_id;
+        }
     }
     out
 }
@@ -150,6 +161,93 @@ pub struct SearchResult {
     pub rows: Vec<Row>,
     /// Things the user should know, like ignored category words.
     pub warnings: Vec<String>,
+}
+
+/// Whether loading may write new scans into the archive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArchiveMode {
+    /// Read the archive only (it's fine if there is none).
+    ReadOnly,
+    /// Also add the scans waiting in `Midas.lua` to the archive first, like `tools/ingest.py`.
+    AddNewScans,
+}
+
+/// What happened while loading, for the user.
+#[derive(Debug, Default)]
+pub struct LoadReport {
+    /// Problems that didn't stop loading (a file that couldn't be read, no archive...).
+    pub warnings: Vec<String>,
+    /// How many scans were added to the archive (always 0 in read-only mode).
+    pub archived: usize,
+    /// What's in the archive, if there is one.
+    pub archive: Option<ArchiveInfo>,
+    /// How many SavedVariables files loaded.
+    pub files_loaded: usize,
+}
+
+/// Load the saved files and the archive and build everything, the way the Python portal does. Never fails
+/// as a whole: whatever goes wrong is reported in [`LoadReport::warnings`] and loading carries on.
+pub fn load(
+    files: &[PathBuf],
+    archive_path: &Path,
+    mode: ArchiveMode,
+    now: i64,
+) -> (Data, LoadReport) {
+    let mut report = LoadReport::default();
+    let mut dbs = Vec::new();
+    for path in files {
+        match saved::load_file(path) {
+            Ok(db) => dbs.push(db),
+            Err(e) => report.warnings.push(e.to_string()),
+        }
+    }
+    report.files_loaded = dbs.len();
+    if files.is_empty() {
+        report
+            .warnings
+            .push("Midas.lua not found: /reload in game, or set WOW_DIR".into());
+    }
+
+    // Open the archive (writing only if asked), add new scans, then read the history out of it.
+    let opened = match mode {
+        ArchiveMode::AddNewScans => archive::open(archive_path).map(Some),
+        ArchiveMode::ReadOnly => archive::open_read_only(archive_path),
+    };
+    let mut history = History::default();
+    match opened {
+        Ok(Some(mut con)) => {
+            if mode == ArchiveMode::AddNewScans {
+                for db in &dbs {
+                    match archive::archive(&mut con, db) {
+                        Ok(n) => report.archived += n,
+                        Err(e) => report.warnings.push(format!("archiving failed: {e}")),
+                    }
+                }
+            }
+            if let Err(e) = archive::load_history(&con, &mut history) {
+                report
+                    .warnings
+                    .push(format!("reading the archive failed: {e}"));
+            }
+            report.archive = archive::info(&con).ok();
+        }
+        Ok(None) => report.warnings.push(format!(
+            "no scan archive at {} (history is only the scans waiting in Midas.lua)",
+            archive_path.display()
+        )),
+        Err(e) => report
+            .warnings
+            .push(format!("could not open {}: {e}", archive_path.display())),
+    }
+
+    // Scans in the files that the archive doesn't have yet (all of them in read-only mode, if new).
+    for db in &dbs {
+        for scan in &db.scans {
+            history.add_scan(scan);
+        }
+    }
+    history.sort();
+    (Data::new(merge(dbs), history, now), report)
 }
 
 /// The loaded data, ready to search.

@@ -53,6 +53,23 @@ pub struct MidasDb {
     /// The AH key that was open last (`Option`: older files don't have it).
     #[serde(rename = "activeAH")]
     pub active_ah: Option<String>,
+    /// The real server ID ("6933"). Older scans carried a layer ID in their AH key instead, and archiving
+    /// replaces it with this. Kept as a raw JSON value because older files wrote it as a number.
+    #[serde(rename = "serverID")]
+    pub server_id: Option<serde_json::Value>,
+}
+
+impl MidasDb {
+    /// The server ID as text, whether the file stored it as a string or a number.
+    pub fn server_id(&self) -> Option<String> {
+        match self.server_id.as_ref()? {
+            serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+            serde_json::Value::Number(n) => {
+                Some(n.as_i64().map_or_else(|| n.to_string(), |i| i.to_string()))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// One item's entry in the price database. Lua field names are kept short to save space in the
@@ -141,6 +158,9 @@ pub struct Scan {
     /// `full`, `quick`, `live-fast`, ...
     pub mode: Option<String>,
     pub items: HashMap<ItemId, ScanItem>,
+    /// Where the scan was taken (zone, NPC, server...). Only stored in the archive, never read back.
+    /// `serde_json::Value` can hold any shape of data, which is all we need for passing it through.
+    pub ctx: Option<serde_json::Value>,
 }
 
 /// One item in a scan. In Lua it is a bare list, `{ min, qty, auctions }`, which is compact but
