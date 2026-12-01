@@ -371,7 +371,10 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("quantity defaults to the whole stack", pp.qty == 30 and pp.qtyBox:GetText() == "30")
   check("price suggested just under the cheapest listing (480 minus the 1c default undercut)", ns.Post.ParseMoney(pp.priceBox:GetText()) == 479)
   check("no warning for a sane price", pp.warn:GetText() == "")
-  check("Post enabled with AH open and valid fields", true)
+  check("cost block: labels and amounts are separate aligned columns with matching line counts",
+    pp.calcL:GetText():find("Total if all sell", 1, true) ~= nil and pp.calcL:GetText():find("Deposit", 1, true) ~= nil
+    and pp.calcL:GetText():find("After 5% cut", 1, true) ~= nil
+    and select(2, pp.calcL:GetText():gsub("\n", "\n")) == select(2, pp.calcR:GetText():gsub("\n", "\n")))
 
   -- a sane post goes straight through, with the protected call first
   ahQueried = {}

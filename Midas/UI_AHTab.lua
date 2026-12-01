@@ -44,9 +44,9 @@ local function create()
   local last = _G.AuctionHouseFrameAuctionsTab
   local auctionator = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Auctionator")
   if last and not auctionator then
-    tab:SetPoint("LEFT", last, "RIGHT", 0, 0)
+    tab:SetPoint("TOPLEFT", last, "TOPRIGHT", 0, 0)   -- top edge fixed: selecting grows it downward
   else
-    tab:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -20, -27)
+    tab:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -20, 1)   -- top edge fixed: selecting grows it downward and to the left
   end
   tab:SetScript("OnMouseUp", function(_, button)
     if button ~= "LeftButton" then return end

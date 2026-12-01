@@ -91,7 +91,7 @@ local function refreshForm()
   if not st then
     panel.title:SetText("Select an item from your bags")
     panel.info:SetText("")
-    panel.calc:SetText("")
+    panel.calcL:SetText(""); panel.calcR:SetText(""); panel.calcNote:SetText("")
     panel.warn:SetText("")
     panel.postBtn:SetEnabled(false)
     panel.clist:SetData({})
@@ -119,18 +119,21 @@ local function refreshForm()
   -- cost lines
   readBoxes()
   local dep = deposit()
-  local calc = {}
+  local labels, values, note = {}, {}, ""
   if panel.qty and panel.price then
     local total = panel.qty * panel.price
-    calc[#calc + 1] = ("Listing value  %s"):format(ns.Money(total))
-    calc[#calc + 1] = ("Deposit  %s"):format(dep and ns.Money(dep) or "|cff999999?|r")
+    local cutPct = math.floor(P.AHCut(ahKey()) * 100 + 0.5)
     local net = total * (1 - P.AHCut(ahKey())) - (dep or 0)
-    calc[#calc + 1] = ("If it sells (after %d%% cut)  %s"):format(math.floor(P.AHCut(ahKey()) * 100 + 0.5), ns.Money(math.max(0, net)))
-    if panel.kind == "item" then calc[#calc + 1] = "|cff999999Single item: buyout only (bid = buyout, no bidding)|r" end
+    labels[1], values[1] = "Total if all sell", ns.Money(total)
+    labels[2], values[2] = "Deposit", dep and ns.Money(dep) or "|cff999999?|r"
+    labels[3], values[3] = ("After %d%% cut"):format(cutPct), ns.Money(math.max(0, net))
+    if panel.kind == "item" then note = "Single item: buyout only (bid = buyout, no bidding)" end
   elseif not panel.price then
-    calc[#calc + 1] = "|cff999999Enter a price, e.g. 12g 5s or 750c|r"
+    note = "Enter a price, e.g. 12g 5s or 750c"
   end
-  panel.calc:SetText(table.concat(calc, "\n"))
+  panel.calcL:SetText(table.concat(labels, "\n"))
+  panel.calcR:SetText(table.concat(values, "\n"))
+  panel.calcNote:SetText(note)
 
   local warns = currentWarnings(f, dep)
   panel.warns = warns
@@ -386,10 +389,21 @@ UI.RegisterPanel("post", "Post", function(f)
     panel.durBtns[i] = b
   end
 
-  panel.calc = UI.Text(f, "", "GameFontHighlight")
-  panel.calc:SetPoint("TOPLEFT", fx, -204)
-  panel.calc:SetWidth(240)
-  panel.calc:SetSpacing(4)
+  -- cost lines: labels on the left, amounts right-aligned so the coin icons line up
+  panel.calcL = UI.Text(f, "", "GameFontHighlight")
+  panel.calcL:SetPoint("TOPLEFT", fx, -204)
+  panel.calcL:SetWidth(110)
+  panel.calcL:SetSpacing(6)
+  panel.calcR = UI.Text(f, "", "GameFontHighlight")
+  panel.calcR:SetPoint("TOPLEFT", fx + 110, -204)
+  panel.calcR:SetWidth(130)
+  panel.calcR:SetJustifyH("RIGHT")
+  panel.calcR:SetSpacing(6)
+  panel.calcR:SetWordWrap(false)
+  panel.calcNote = UI.Text(f, "", "GameFontHighlightSmall")
+  panel.calcNote:SetPoint("TOPLEFT", fx, -256)
+  panel.calcNote:SetWidth(240)
+  panel.calcNote:SetTextColor(0.6, 0.6, 0.6)
   panel.warn = UI.Text(f, "", "GameFontHighlightSmall")
   panel.warn:SetPoint("TOPLEFT", 258, -296)
   panel.warn:SetWidth(470)
