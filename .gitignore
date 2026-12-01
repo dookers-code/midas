@@ -7,3 +7,6 @@ __pycache__/
 # reference material and scratch
 reference/
 *.bak
+
+# compiler output
+luac.out
