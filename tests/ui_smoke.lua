@@ -11,7 +11,11 @@ local function newFrame()
     if k == "SetScript" then fn = function(self, name, h) self._scripts[name] = h end
     elseif k == "GetScript" then fn = function(self, name) return self._scripts[name] end
     elseif k == "HookScript" then fn = function(self, name, h) self._scripts[name] = h end
-    elseif k == "SetText" then fn = function(self, s) self._text = s end
+    elseif k == "SetText" then fn = function(self, s)
+      self._text = s
+      local h = self._scripts.OnTextChanged   -- real edit boxes fire this when their text is set
+      if h then h(self, false) end
+    end
     elseif k == "GetText" then fn = function(self) return self._text end
     elseif k == "Show" then fn = function(self) self._shown = true end
     elseif k == "Hide" then fn = function(self) self._shown = false end
@@ -318,19 +322,34 @@ end
 local posts, orderLog = {}, {}
 local atCall = {}
 local uiChanges = 0
-API.GetItemKeyFromItem = function(loc) return { itemID = 10 } end
-API.GetItemCommodityStatus = function() return 2 end
+API.GetItemKeyFromItem = function(loc) return { itemID = loc.slot == 1 and 10 or 20 } end
+API.GetItemCommodityStatus = function(key) return key.itemID == 10 and 2 or 1 end   -- slot 2 is a single item
+API.IsSellItemValid = function(loc, display)
+  if loc.slot == 2 then
+    if display then fire("UI_ERROR_MESSAGE", 1, "That item can't be auctioned.") end
+    return false
+  end
+  return true
+end
+local ahQueried = {}
+local itemPostCalls = 0
+API.PostItem = function() itemPostCalls = itemPostCalls + 1; return false end
 _G.Enum.ItemCommodityStatus = { Commodity = 2, Item = 1, Unknown = 0 }
 API.CalculateCommodityDeposit = function(id, dur, qty) return ({ 25, 100, 300 })[dur] * math.max(1, qty) / 10 end
 API.PostCommodity = function(loc, dur, qty, unit)
   -- what the world looks like at the instant of the protected call
-  atCall[#atCall + 1] = { state = ns.Post.state.step, dialogOpen = ns.UI._confirm and ns.UI._confirm._shown or false,
+  atCall[#atCall + 1] = { queries = #ahQueried, state = ns.Post.state.step, dialogOpen = ns.UI._confirm and ns.UI._confirm._shown or false,
     status = ns.PostPanel and ns.PostPanel.status and ns.PostPanel.status:GetText() or "" }
   posts[#posts + 1] = { bag = loc.bag, slot = loc.slot, dur = dur, qty = qty, unit = unit }
   C_Timer.After(0.3, function() bagStack = bagStack - qty; fire("AUCTION_HOUSE_AUCTION_CREATED", 99) end)
 end
 API.QueryOwnedAuctions = function() end
 
+for _, name in ipairs({ "CalculateCommodityDeposit", "CalculateItemDeposit", "IsThrottledMessageSystemReady", "SendSearchQuery",
+    "GetItemKeyFromItem", "GetItemCommodityStatus", "IsSellItemValid", "GetNumCommoditySearchResults" }) do
+  local orig = API[name]
+  if orig then API[name] = function(...) ahQueried[#ahQueried + 1] = name; return orig(...) end end
+end
 local pp = ns.PostPanel
 try("post tab open", ns.UI.Select, "post")
 check("post panel built", pp and pp.postBtn and pp.blist and pp.priceBox)
@@ -352,9 +371,11 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("Post enabled with AH open and valid fields", true)
 
   -- a sane post goes straight through, with the protected call first
+  ahQueried = {}
   try("click Post (sane)", pp.postBtn._scripts.OnClick, pp.postBtn)
   check("post sent with the right bag slot, quantity and price", #posts == 1 and posts[1].bag == 0 and posts[1].slot == 1 and posts[1].qty == 30 and posts[1].unit == 479)
   pump(clock + 2)
+  check("direct post: no game query ran between the click and the protected call", atCall[1] and atCall[1].queries == 0)
   check("direct post: call happened before any state/UI change", atCall[1] and atCall[1].state == "idle" and not atCall[1].status:find("Posting", 1, true))
   check("success shown", pp.status:GetText():find("Posted 30 x Peacebloom", 1, true) ~= nil)
   local stillThirty = false
@@ -372,8 +393,10 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   local dlg = ns.UI._confirm
   check("warning dialog appears for a below-vendor price", dlg and dlg._shown == true and dlg.body:GetText():find("vendor", 1, true) ~= nil)
   check("nothing posted while the warning is open", #posts == before)
+  ahQueried = {}
   try("click Post anyway", dlg.ok._scripts.OnClick, dlg.ok)
   check("Post anyway posts at that price", #posts == before + 1 and posts[#posts].unit == 10)
+  check("dialog path: no game query ran between the click and the protected call", atCall[#atCall] and atCall[#atCall].queries == 0)
   check("dialog path: call happened while the dialog was still open (hide comes after)", atCall[#atCall] and atCall[#atCall].dialogOpen == true and atCall[#atCall].state == "idle")
   check("dialog hides after posting", dlg._shown == false)
   pump(clock + 2); ns.Post.Reset(); bagStack = 30
@@ -387,6 +410,28 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   try("cancel the warning", ns.UI._confirm.cancel._scripts.OnClick, ns.UI._confirm.cancel)
   check("cancelling posts nothing", #posts == before2)
   pump(clock + 2)
+
+  -- an item the game says cannot be posted (the Giant Egg situation)
+  local erow
+  for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 20 then erow = row end end
+  check("single-item row exists", erow ~= nil)
+  try("select the unsellable single item", erow._scripts.OnClick, erow)
+  pump(clock + 30)
+  check("kind detected as a single item", pp.kind == "item")
+  check("sellable check ran and kept the game's reason", pp.sellable == false and pp.sellReason == "That item can't be auctioned.")
+  check("the reason is shown before any post attempt", pp.warn:GetText():find("The game says this item can't be posted", 1, true) ~= nil
+    and pp.warn:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
+  -- even if the disabled button were somehow clicked: the refusal is reported at once with that reason
+  pp.priceBox:SetText("5g")
+  try("force-click Post on the unsellable item", pp.postBtn._scripts.OnClick, pp.postBtn)
+  if ns.UI._confirm and ns.UI._confirm._shown then   -- the price also trips a warning; go through "Post anyway"
+    try("Post anyway on the unsellable item", ns.UI._confirm.ok._scripts.OnClick, ns.UI._confirm.ok)
+  end
+  check("the client's refusal is reported immediately, not after a timeout",
+    pp.status:GetText():find("Not posted", 1, true) ~= nil and pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
+  check("PostItem was only called once, with no retry", itemPostCalls == 1)
+  pump(clock + 10)
+  check("no later timeout message replaces the real reason", pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
 end
 
 if #errors == 0 then

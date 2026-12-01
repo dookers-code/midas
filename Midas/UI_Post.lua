@@ -126,14 +126,27 @@ local function refreshForm()
     calc[#calc + 1] = ("Deposit  %s"):format(dep and ns.Money(dep) or "|cff999999?|r")
     local net = total * (1 - P.AHCut(ahKey())) - (dep or 0)
     calc[#calc + 1] = ("If it sells (after %d%% cut)  %s"):format(math.floor(P.AHCut(ahKey()) * 100 + 0.5), ns.Money(math.max(0, net)))
-    if panel.kind == "item" then calc[#calc + 1] = "|cff999999Single item: listed as buy-it-now (bid = buyout)|r" end
+    if panel.kind == "item" then calc[#calc + 1] = "|cff999999Single item: buyout only (bid = buyout, no bidding)|r" end
   elseif not panel.price then
     calc[#calc + 1] = "|cff999999Enter a price, e.g. 12g 5s or 750c|r"
   end
   panel.calc:SetText(table.concat(calc, "\n"))
 
   local warns = currentWarnings(f, dep)
-  if #warns > 0 then
+  panel.warns = warns
+  panel.spec = nil
+  if panel.sel and panel.qty and panel.price and panel.kind then
+    panel.spec = {
+      kind = panel.kind, bag = panel.sel.bag, slot = panel.sel.slot, itemID = panel.sel.id,
+      name = ns.ItemName(panel.sel.id) or ("item " .. panel.sel.id),
+      qty = panel.qty, unit = panel.price, duration = duration().value,
+      before = bagCount(panel.sel.id), countFn = bagCount, ready = panel.ahReady,
+      loc = (ItemLocation and ItemLocation.CreateFromBagAndSlot) and ItemLocation:CreateFromBagAndSlot(panel.sel.bag, panel.sel.slot) or nil,
+    }
+  end
+  if panel.sellable == false then
+    panel.warn:SetText("|cffff5555The game says this item can't be posted: " .. (panel.sellReason or "it cannot be sold at the auction house.") .. "|r")
+  elseif #warns > 0 then
     local lines = {}
     for i, w in ipairs(warns) do lines[i] = "|cffff9900! " .. w .. "|r" end
     panel.warn:SetText(table.concat(lines, "\n"))
@@ -145,7 +158,8 @@ local function refreshForm()
     b:SetText(P.durations[i].label)
     if i == (panel.durIdx or 3) then b:Disable() else b:Enable() end
   end
-  panel.postBtn:SetEnabled((ns.IsAHOpen() and panel.qty and panel.price and not busy and panel.kind) and true or false)
+  panel.postBtn:SetEnabled((ns.IsAHOpen() and panel.qty and panel.price and not busy and panel.kind
+    and panel.sellable ~= false and panel.ahReady ~= false) and true or false)
   panel.checkBtn:SetEnabled((ns.IsAHOpen() and not ns.Live.IsActive()) and true or false)
 end
 
@@ -201,6 +215,7 @@ end
 local function selectStack(st)
   panel.sel = st
   panel.kind = P.Kind(st.bag, st.slot, st.id)
+  panel.sellable, panel.sellReason = P.CheckSellable(st.bag, st.slot)
   panel.qty = (panel.kind == "commodity") and st.count or math.min(st.stack or 1, st.count)
   panel.qtyBox:SetText(tostring(panel.qty))
   panel.checkedAt = 0
@@ -214,23 +229,11 @@ end
 ---------------------------------------------------------------------------
 -- posting
 ---------------------------------------------------------------------------
-local function buildSpec()
-  local st = panel.sel
-  if not st then return nil end
-  readBoxes()
-  return {
-    kind = panel.kind, bag = st.bag, slot = st.slot, itemID = st.id, name = ns.ItemName(st.id) or ("item " .. st.id),
-    qty = panel.qty, unit = panel.price, duration = duration().value,
-    before = bagCount(st.id), countFn = bagCount,
-  }
-end
-
--- Click handler for Post. Only plain reads happen before the protected call.
+-- Click handler for Post. Everything it needs (spec, warnings) was computed in refreshForm while you were
+-- editing, so the click itself does no game queries before the protected call.
 local function onPostClick()
-  local spec = buildSpec()
+  local spec, warns = panel.spec, panel.warns or {}
   if not spec then return end
-  local f = facts()
-  local warns = currentWarnings(f, deposit())
   if #warns > 0 then
     -- the accept button's click makes the protected call as its first action
     UI.Confirm({ title = "Check this price before posting", lines = warns, accept = "Post anyway" }, function()
@@ -239,7 +242,7 @@ local function onPostClick()
     end)
     return
   end
-  local ok, err = P.Submit(spec)   -- the protected call, first thing after the reads above
+  local ok, err = P.Submit(spec)   -- the protected call
   if not ok and err then setStatus(err) end
 end
 
@@ -412,6 +415,17 @@ UI.RegisterPanel("post", "Post", function(f)
     refreshForm()
   end
   panel.durIdx = ns.S("postDuration")
+
+  -- track whether the AH will accept a new request, so the click never has to ask
+  local tick, acc = CreateFrame("Frame", nil, f), 0
+  tick:SetScript("OnUpdate", function(_, dt)
+    acc = acc + dt
+    if acc < 0.25 then return end
+    acc = 0
+    local ready = true
+    if ns.IsAHOpen() and C_AuctionHouse.IsThrottledMessageSystemReady then ready = C_AuctionHouse.IsThrottledMessageSystemReady() and true or false end
+    if ready ~= panel.ahReady then panel.ahReady = ready; refreshForm() end
+  end)
 end, function()
   if not P.durationsKnown and C_AuctionHouse.CalculateCommodityDeposit then
     P.DetectDurations(C_AuctionHouse.CalculateCommodityDeposit)

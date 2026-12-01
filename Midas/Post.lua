@@ -115,6 +115,20 @@ function P.VendorPrice(itemID)
   return tonumber(price) or 0
 end
 
+-- Ask the game whether this bag item can be auctioned at all. With displayError the game also reports WHY
+-- through its error text, which we capture. Returns true / false, reason; nil when the check is unavailable.
+function P.CheckSellable(bag, slot)
+  if not (C_AuctionHouse and C_AuctionHouse.IsSellItemValid and ItemLocation and ItemLocation.CreateFromBagAndSlot) then return nil end
+  P.captureError, P.capturing = nil, true
+  local ok, valid = pcall(function()
+    return C_AuctionHouse.IsSellItemValid(ItemLocation:CreateFromBagAndSlot(bag, slot), true)
+  end)
+  P.capturing = false
+  if not ok then return nil end
+  if valid == false then return false, P.captureError end
+  return true
+end
+
 ---------------------------------------------------------------------------
 -- durations
 ---------------------------------------------------------------------------
@@ -195,15 +209,16 @@ function P.Submit(spec)
   local api = C_AuctionHouse
   if spec.kind == "commodity" and not api.PostCommodity then return false, "This client has no PostCommodity." end
   if spec.kind ~= "commodity" and not api.PostItem then return false, "This client has no PostItem." end
-  -- The AH throttles requests; one sent while it is not ready can be dropped silently, so wait instead.
-  if api.IsThrottledMessageSystemReady and not api.IsThrottledMessageSystemReady() then
+  -- The AH throttles requests; one sent while it is not ready can be dropped silently. The caller tracks
+  -- readiness ahead of time (spec.ready == false) so that no game query runs between the click and the call.
+  if spec.ready == false then
     log("post not sent: the auction house is busy (throttled)")
     return false, "The auction house is busy. Wait a second and press Post again."
   end
 
   token = token + 1
   local tok = token
-  local loc = ItemLocation:CreateFromBagAndSlot(spec.bag, spec.slot)
+  local loc = spec.loc or ItemLocation:CreateFromBagAndSlot(spec.bag, spec.slot)
   -- THE PROTECTED CALL: first, before any state or interface changes.
   local r1, r2
   if spec.kind == "commodity" then
@@ -212,6 +227,15 @@ function P.Submit(spec)
     -- Single items need a starting bid as well as a buyout on this ruleset (a post with no bid was
     -- silently ignored). Bid = buyout makes it a plain buy-it-now listing.
     r1, r2 = api.PostItem(loc, spec.duration, qty, spec.bid or unit, unit)
+  end
+  if r1 == false then
+    -- The client refused the call on the spot (nothing was sent). Find out why and say so now.
+    local sellable, reason = P.CheckSellable(spec.bag, spec.slot)
+    log(("post REFUSED by the client (returned false); sellable=%s reason=%s"):format(tostring(sellable), tostring(reason)))
+    token = token + 1
+    local why = (sellable == false) and (reason or "The game says this item cannot be sold at the auction house.") or "The client refused the call."
+    set({ step = "failed", message = "Not posted. " .. why, itemID = spec.itemID, name = spec.name })
+    return false, state.message
   end
   set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
   log(("post call returned: %s, %s"):format(tostring(r1), tostring(r2)))
@@ -254,6 +278,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
     log("throttled response received")
   elseif event == "UI_ERROR_MESSAGE" then
     local msg = a2 or a1
+    if P.capturing and type(msg) == "string" then P.captureError = msg end
     if state.step == "posting" and type(msg) == "string" then
       state.notice = msg
       log("error while posting: " .. msg)
