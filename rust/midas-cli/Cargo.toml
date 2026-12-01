@@ -1,0 +1,16 @@
+[package]
+name = "midas-cli"
+version = "0.1.0"
+edition = "2021"
+description = "The midas command: look at Midas data from the terminal"
+license-file = "../../LICENSE"
+publish = false
+
+# The program is called `midas` (not `midas-cli`), so you run `midas stats`.
+[[bin]]
+name = "midas"
+path = "src/main.rs"
+
+[dependencies]
+# A *path dependency*: our own library from the folder next door, not from crates.io.
+midas-core = { path = "../midas-core" }

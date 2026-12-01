@@ -6,5 +6,8 @@ description = "Midas data model, price logic and query language, shared by the C
 license-file = "../../LICENSE"
 publish = false   # never upload this crate to crates.io
 
-# No dependencies yet: everything in this first step uses only the standard library.
+# mlua runs Midas.lua with a real Lua interpreter (built from source: "vendored"); serde turns the
+# resulting Lua tables into our Rust structs ("serialize" connects the two).
 [dependencies]
+mlua = { version = "0.12.3", features = ["lua54", "vendored", "serialize"] }
+serde = { version = "1.0.229", features = ["derive"] }

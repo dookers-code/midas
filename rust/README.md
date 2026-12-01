@@ -8,13 +8,16 @@ the same search results and market values.
 ```
 rust/
 ├── Cargo.toml          the workspace: lists the crates below
-└── midas-core/         library: price logic, (soon) loading Midas.lua, query language
-    ├── Cargo.toml
-    └── src/
-        ├── lib.rs      the crate root: declares the modules
-        └── prices.rs   market value, trend, AH labels + their tests
+├── midas-core/         library: price logic, loading Midas.lua, (soon) the query language
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs      the crate root: declares the modules
+│       ├── prices.rs   market value, trend, AH labels + their tests
+│       └── saved.rs    SavedVariables/Midas.lua -> typed structs + their tests
+└── midas-cli/          the `midas` command
+    └── src/main.rs
 ```
-Coming next: `midas-cli` (a `midas search "mv>10g"` command), then the Tauri app.
+Coming next: the query language and `midas search "mv>10g"`, then SQLite history, then the Tauri app.
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -23,8 +26,14 @@ cargo test trend                         # only tests whose name contains "trend
 cargo clippy --all-targets -- -D warnings  # the linter: catches common mistakes and style issues
 cargo fmt                                # format all code the standard way
 cargo doc --open                         # build the docs from the /// comments and open them
+cargo run -p midas-cli -- stats          # run the midas command (everything after -- goes to it)
+cargo run -p midas-cli --release -- stats  # same, optimized (slower to build, much faster to run)
 ```
-The build output goes into `rust/target/` (ignored by git).
+The build output goes into `rust/target/` (ignored by git). The first build compiles Lua from C
+source, so it takes a minute; after that only changed code is rebuilt.
+
+The `midas` command finds the game at `D:\Blizzard Games\World of Warcraft\_forever_`; set `WOW_DIR`
+to point it elsewhere, or pass a file: `midas stats path\to\Midas.lua`.
 
 ## Lessons
 Each PR adds one lesson here. The code itself has comments explaining each new idea where it first
@@ -63,3 +72,39 @@ Read `midas-core/src/prices.rs` from top to bottom. The new ideas, in the order 
 3. Remove the `?` after `median(samples)` and read the compiler error. Rust's errors are usually very
    specific about what is wrong and how to fix it.
 4. Change `median` to take `values: Vec<f64>` (owned instead of borrowed) and see what breaks in the callers.
+
+### Lesson 2: crates from crates.io, `Result`, enums, traits, serde (PR: load Midas.lua)
+Read `midas-core/src/saved.rs`, then `midas-cli/src/main.rs`. New ideas:
+
+- **Dependencies.** `cargo add mlua --features lua54,vendored,serialize` added a line to `Cargo.toml`.
+  *Features* switch on optional parts of a crate: Lua 5.4, built from C source (`vendored`, so you don't
+  need Lua installed), with serde support. `Cargo.lock` pins the exact versions so every build is identical.
+- **Running Lua inside Rust, safely.** The file is executed by a real Lua interpreter, then the
+  `MidasDB` table is converted. The interpreter has *no* standard libraries (`StdLib::NONE`), so even a
+  tampered file can't run commands. There's a test for that.
+- **serde and `derive`.** `#[derive(Deserialize)]` generates the code that fills a struct from data
+  (Lua tables here, JSON later for the Tauri page). `#[serde(rename = "m")]` maps short Lua keys to
+  readable field names, and `#[serde(default)]` fills missing keys with empty values.
+- **`HashMap<K, V>`**, Rust's dictionary. `db.prices["6933|1|Alliance"][&2447]` reads like Python.
+- **Enums with data.** `GroupEntry` is `Item { id }` *or* `Query { text }` *or* `Unknown`. `match` has to
+  handle every variant, and `matches!(value, Pattern)` is a quick yes/no check.
+- **`Result<T, E>` and custom errors.** Rust has no exceptions: `load_file` returns `Ok(MidasDb)` or
+  `Err(LoadError)`. `LoadError` is our own enum, and `map_err` + `?` convert and pass errors upward.
+- **Traits.** A trait is a set of abilities a type can have. `impl Display for LoadError` defines how the
+  error prints, and `impl From<Vec<f64>> for ScanItem` defines how to build one from a list (serde uses it).
+- **A binary crate.** `midas-cli` has a `main` function and depends on `midas-core` by path. `main`
+  returns `ExitCode` so scripts can tell success from failure.
+- **Slice patterns in `match`.** `match args.as_slice() { [cmd] => ..., [cmd, path] => ... }` matches
+  on the *shape* of the argument list.
+- **`if let` / `let ... else`.** These are short forms of `match` for when only one case matters.
+- **Debug vs release builds.** `cargo run` builds quickly with checks on. `--release` optimizes:
+  loading the 3.9 MB file takes about 0.1 s, against about 1.5 s for the Python version.
+
+**Try it yourself**
+1. Run `cargo run -p midas-cli --release -- stats` and compare with what you know is in game.
+2. Add the item count of the *oldest* waiting scan to the summary (hint: `min_by_key`).
+3. Delete the `Unknown` variant from `GroupEntry` and run the tests. Every test that loads the sample
+   now fails: read the error to see which group entry serde no longer understands.
+4. Make `stats` print the 5 most expensive items by market value. Use `midas_core::prices::market_value`
+   on each record's `history` and `db.names` for the name (hint: collect into a `Vec`, then
+   `sort_by(|a, b| b.1.total_cmp(&a.1))`).

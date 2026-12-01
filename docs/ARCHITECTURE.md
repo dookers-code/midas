@@ -72,6 +72,14 @@ split one AH into several price tables).
 - JSON API: `/api/state`, `/api/search?q=&ah=&sort=&desc=&limit=`, `/api/item?id=`, `/api/groups?ah=`, `/api/scans`,
   `/api/logs`, `/api/reload`. The page is plain JavaScript with no external files; charts are hand-drawn SVG.
 
+### The Rust app (`rust/`, in progress)
+A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chosen stack; see `rust/README.md`).
+- `midas-core`: `prices` (ports of `market_value`, `trend`, `ah_label`) and `saved` (loads `Midas.lua` by running
+  it in a sandboxed Lua 5.4 with no standard libraries, then converting `MidasDB` to typed structs with serde;
+  unknown keys are ignored, missing keys default to empty).
+- `midas-cli`: the `midas` command (`midas stats` so far). Defaults to the Windows game folder; `WOW_DIR` overrides.
+- Its output must match the Python portal. `midas stats` was checked against `ingest.load_saved` on real data.
+
 ## How the main features work
 
 ### Scanning
