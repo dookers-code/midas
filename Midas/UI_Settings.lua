@@ -54,55 +54,101 @@ UI.RegisterPanel("settings", "Settings", function(f)
   end)
   save:SetPoint("TOPLEFT", 16, -272)
 
-  -- Diagnostics: does the game accept a purchase-quote call from this button? Spends no gold (a quote is not a purchase).
+  -- Diagnostics: which way of calling the purchase-quote function does the game accept? A quote spends no gold.
   local dh = UI.Text(f, "Diagnostic: purchase quote test (spends no gold)", "GameFontNormal")
-  dh:SetPoint("TOPLEFT", 330, -270)
-  local il = UI.Text(f, "Item id:", "GameFontHighlightSmall"); il:SetPoint("TOPLEFT", 330, -296)
+  dh:SetPoint("TOPLEFT", 330, -262)
+  local il = UI.Text(f, "Item id:", "GameFontHighlightSmall"); il:SetPoint("TOPLEFT", 330, -288)
   panel.diagId = UI.EditBox(f, 70, 20); panel.diagId:SetPoint("LEFT", il, "RIGHT", 8, 0)
   panel.diagId:SetNumeric(true); panel.diagId:SetText("2447")
   local ql = UI.Text(f, "Qty:", "GameFontHighlightSmall"); ql:SetPoint("LEFT", panel.diagId, "RIGHT", 14, 0)
   panel.diagQty = UI.EditBox(f, 50, 20); panel.diagQty:SetPoint("LEFT", ql, "RIGHT", 8, 0)
   panel.diagQty:SetNumeric(true); panel.diagQty:SetText("1")
-  panel.diagStatus = UI.Text(f, "Open the AH. Press 1, wait for the results, then press 2.", "GameFontHighlightSmall")
-  panel.diagStatus:SetPoint("TOPLEFT", 330, -358); panel.diagStatus:SetWidth(400)
+  panel.diagStatus = UI.Text(f, "Open the AH. Press 1, wait 2 seconds, then press each of A-D one at a time and read the result.", "GameFontHighlightSmall")
+  panel.diagStatus:SetPoint("TOPLEFT", 330, -372); panel.diagStatus:SetWidth(410)
   panel.diagStatus:SetTextColor(0.75, 0.75, 0.75)
 
   local function diagId() return tonumber(panel.diagId:GetText()) or 2447 end
   local function diagQty() return math.max(1, tonumber(panel.diagQty:GetText()) or 1) end
 
-  -- 1: an ordinary item search (not protected); the quote needs a current search for that item
+  -- 1: an ordinary item search (not protected); a quote needs a current search for that item
   local b1 = UI.Button(f, "1. Search item", 130, 24, function()
     if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
     local id = diagId()
     C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(id),
       { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
-    panel.diagStatus:SetText("Search sent for item " .. id .. ". Now press 2.")
+    panel.diagStatus:SetText("Search sent for item " .. id .. ". Wait 2 seconds, then press A, B, C or D.")
   end)
-  b1:SetPoint("TOPLEFT", 330, -324)
+  b1:SetPoint("TOPLEFT", 330, -314)
 
-  -- 2: the bare call, nothing before it, straight from the click
-  local b2 = UI.Button(f, "2. Request quote", 140, 24, function()
-    if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
-    ns.Shop.lastQuote, ns.Shop.lastUnavailable, ns.Shop.lastBlocked = nil, nil, nil
-    C_AuctionHouse.StartCommoditiesPurchase(diagId(), diagQty())
-    panel.diagStatus:SetText("Quote requested... waiting.")
+  -- The quote call itself must be the FIRST thing each click handler does; reporting happens afterwards.
+  local function report(label)
+    panel.diagStatus:SetText(label .. ": quote requested... waiting.")
     C_Timer.After(2.5, function()
       local S = ns.Shop
       local msg
       if S.lastQuote then
-        msg = ("|cff55ff55The call WORKS from this button.|r Quote: %s total (%s each)."):format(ns.Money(S.lastQuote.total), ns.Money(S.lastQuote.unit))
+        msg = ("|cff55ff55%s WORKS.|r Quote %s total (%s each)."):format(label, ns.Money(S.lastQuote.total), ns.Money(S.lastQuote.unit))
         if C_AuctionHouse.CancelCommoditiesPurchase then C_AuctionHouse.CancelCommoditiesPurchase(diagId()) end
       elseif S.lastBlocked then
-        msg = "|cffff5555The game BLOCKED it:|r " .. tostring(S.lastBlocked)
+        msg = ("|cffff5555%s BLOCKED by the game:|r %s"):format(label, tostring(S.lastBlocked))
       elseif S.lastUnavailable then
-        msg = "|cffff9900Price unavailable|r (item not searched yet, or no listings). Press 1 first, wait, then 2."
+        msg = ("|cffff9900%s: price unavailable.|r The call was allowed, but the server had no quote. Press 1 first and wait."):format(label)
       else
-        msg = "|cffff9900No reply at all.|r Not blocked, but no quote. Try pressing 1 first."
+        msg = ("|cffff9900%s: no reply at all.|r Not blocked, but no quote either. Press 1 first and wait."):format(label)
       end
       panel.diagStatus:SetText(msg)
     end)
+  end
+  local function reset() ns.Shop.lastQuote, ns.Shop.lastUnavailable, ns.Shop.lastBlocked = nil, nil, nil end
+
+  -- A: an ordinary template button inside the Midas window
+  local bA = UI.Button(f, "A: normal", 80, 24, function()
+    if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
+    reset()
+    C_AuctionHouse.StartCommoditiesPurchase(diagId(), diagQty())
+    report("A (normal button)")
   end)
-  b2:SetPoint("LEFT", b1, "RIGHT", 8, 0)
+  bA:SetPoint("TOPLEFT", 330, -344)
+
+  -- B: a bare frame button with no Blizzard template
+  local bB = CreateFrame("Button", nil, f)
+  bB:SetSize(80, 24)
+  bB:SetPoint("LEFT", bA, "RIGHT", 6, 0)
+  local bBbg = bB:CreateTexture(nil, "BACKGROUND"); bBbg:SetAllPoints(); bBbg:SetColorTexture(0.3, 0.2, 0.5, 1)
+  local bBt = bB:CreateFontString(nil, "OVERLAY", "GameFontNormal"); bBt:SetPoint("CENTER"); bBt:SetText("B: bare")
+  bB:SetScript("OnClick", function()
+    if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
+    reset()
+    C_AuctionHouse.StartCommoditiesPurchase(diagId(), diagQty())
+    report("B (bare button)")
+  end)
+
+  -- C: a button outside the Midas window and the auction house hierarchy (parented to the screen)
+  local bC = CreateFrame("Button", nil, UIParent)
+  bC:SetSize(80, 24)
+  bC:SetFrameStrata("FULLSCREEN_DIALOG")
+  bC:SetPoint("LEFT", bB, "RIGHT", 6, 0)
+  local bCbg = bC:CreateTexture(nil, "BACKGROUND"); bCbg:SetAllPoints(); bCbg:SetColorTexture(0.5, 0.3, 0.1, 1)
+  local bCt = bC:CreateFontString(nil, "OVERLAY", "GameFontNormal"); bCt:SetPoint("CENTER"); bCt:SetText("C: outside")
+  bC:SetScript("OnClick", function()
+    if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
+    reset()
+    C_AuctionHouse.StartCommoditiesPurchase(diagId(), diagQty())
+    report("C (outside the window)")
+  end)
+  f:HookScript("OnShow", function() bC:Show() end)
+  f:HookScript("OnHide", function() bC:Hide() end)
+
+  -- D: same as A but passing the lowest price we last saw as a third argument
+  local bD = UI.Button(f, "D: +price", 80, 24, function()
+    if not ns.IsAHOpen() then panel.diagStatus:SetText("Open the auction house first."); return end
+    reset()
+    local id = diagId()
+    local info = ns.LookupItem(id)[1]
+    C_AuctionHouse.StartCommoditiesPurchase(id, diagQty(), info and info.rec.m or 1)
+    report("D (with a price argument)")
+  end)
+  bD:SetPoint("LEFT", bC, "RIGHT", 6, 0)
 
   local reset = UI.Button(f, "Reset to defaults", 140, 24, function()
     MidasDB.settings = { pos = MidasDB.settings and MidasDB.settings.pos }

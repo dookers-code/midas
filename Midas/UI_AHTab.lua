@@ -15,6 +15,7 @@ local function create()
   -- Dark purple when idle; larger and gold while the Midas view is open.
   local tab = UI.Box(host, "MidasAHTab", 0.15, 0.08, 0.24, 1)
   tab:SetSize(80, 27)
+  tab:SetFrameLevel(host:GetFrameLevel() + 120)   -- stay above other addons' buttons in the same row
   tab:EnableMouse(true)
   local hl = tab:CreateTexture(nil, "HIGHLIGHT")
   hl:SetAllPoints()
