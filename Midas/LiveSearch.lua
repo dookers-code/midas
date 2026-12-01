@@ -53,12 +53,12 @@ local function progress(text, clear)
   if L.OnProgress then L.OnProgress(frac, text, clear) end
 end
 
-local function record(id, min, qty, listings)
+local function record(id, min, qty, listings, kind)
   local now = time()
   if min then
     local row = { min, qty or 0, listings and #listings or 0 }
     state.results[id] = row
-    if listings then ns.SetListings(state.ahKey, id, listings, now) end
+    if listings then ns.SetListings(state.ahKey, id, listings, now, kind) end
     ns.UpdatePrices(state.ahKey, { [id] = row }, now)
     state.stats.updated = state.stats.updated + 1
   else
@@ -126,7 +126,8 @@ function finishRun(tok)
   state.active = false
   local n = 0
   for _ in pairs(state.results) do n = n + 1 end
-  if n > 0 then   -- keep a snapshot so the SQLite ingest can store live results too
+  local quiet = state.opts and state.opts.quiet
+  if n > 0 and not quiet then   -- keep a snapshot so the SQLite ingest can store live results too
     MidasDB.scans = MidasDB.scans or {}
     table.insert(MidasDB.scans, { time = time(), realm = state.ahKey, ctx = MidasDB.lastCtx, rows = n,
       mode = "live-" .. state.mode, items = state.results })
@@ -135,10 +136,13 @@ function finishRun(tok)
   local s = state.stats
   progress(nil, true)
   local secs = math.floor(GetTime() - state.startedAt)
-  ns.Print(("Live search done in %ds: %d updated, %d sold out, %d skipped (name not loaded), %d failed."):format(
-    secs, s.updated, s.soldOut, s.skipped, s.failed))
+  if not quiet then
+    ns.Print(("Live search done in %ds: %d updated, %d sold out, %d skipped (name not loaded), %d failed."):format(
+      secs, s.updated, s.soldOut, s.skipped, s.failed))
+  end
   if ns.OnPricesChanged then ns.OnPricesChanged() end
   if ns.OnGroupsChanged then ns.OnGroupsChanged() end
+  if state.opts and state.opts.onDone then state.opts.onDone(s, false) end
 end
 
 function L.Cancel(reason)
@@ -146,12 +150,13 @@ function L.Cancel(reason)
   state.active = false
   state.token = state.token + 1
   progress(nil, true)
-  ns.Print("Live search stopped" .. (reason and (": " .. reason) or "."))
+  if not (state.opts and state.opts.quiet) then ns.Print("Live search stopped" .. (reason and (": " .. reason) or ".")) end
   if ns.OnGroupsChanged then ns.OnGroupsChanged() end
+  if state.opts and state.opts.onDone then state.opts.onDone(state.stats, true) end
 end
 
 -- ids: item ids to search; mode: "fast" or "full"
-function L.Start(ids, mode)
+function L.Start(ids, mode, opts)
   if state.active then return ns.Print("a live search is already running") end
   if not ns.IsAHOpen() then return ns.Print("open the auction house first") end
   if ns.IsScanning() then return ns.Print("a scan is running; wait for it to finish") end
@@ -164,6 +169,7 @@ function L.Start(ids, mode)
   ns.PruneListings(3 * 86400)
   state.token = state.token + 1
   state.active = true
+  state.opts = opts or {}
   state.mode = (mode == "full") and "full" or "fast"
   state.queue = ids
   state.idx, state.total = 1, #ids
@@ -219,7 +225,7 @@ local function onCommodity(itemID)
   local min, qty = L.SummarizeListings(list)
   local total = C_AuctionHouse.GetCommoditySearchResultsQuantity and C_AuctionHouse.GetCommoditySearchResultsQuantity(itemID)
   while #list > MAX_LISTINGS do table.remove(list) end
-  record(itemID, min, total or qty, min and list or nil)
+  record(itemID, min, total or qty, min and list or nil, "commodity")
   advance(state.token)
 end
 
@@ -231,12 +237,12 @@ local function onItemSearch(itemKey)
   for i = 1, math.min(n, MAX_READ) do
     local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
     if info and info.buyoutAmount and info.buyoutAmount > 0 then
-      list[#list + 1] = { p = info.buyoutAmount, q = info.quantity or 1, o = (info.owners and info.owners[1]) or "?" }
+      list[#list + 1] = { p = info.buyoutAmount, q = info.quantity or 1, o = (info.owners and info.owners[1]) or "?", a = info.auctionID }
     end
   end
   local min, qty = L.SummarizeListings(list)
   while #list > MAX_LISTINGS do table.remove(list) end
-  record(w.id, min, qty, min and list or nil)
+  record(w.id, min, qty, min and list or nil, "item")
   advance(state.token)
 end
 

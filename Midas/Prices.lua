@@ -56,11 +56,12 @@ function ns.UpdatePrices(ahKey, items, now)
   MidasDB.activeAH = ahKey
 end
 
--- Live per-listing snapshot for an item (top listings only): MidasDB.listings[ahKey][itemID] = { t, l = { {p, q, o}, ... } }
-function ns.SetListings(ahKey, id, list, now)
+-- Live per-listing snapshot for an item (top listings only): MidasDB.listings[ahKey][itemID] = { t, k, l = { {p, q, o, a}, ... } }
+function ns.SetListings(ahKey, id, list, now, kind)
   MidasDB.listings = MidasDB.listings or {}
   MidasDB.listings[ahKey] = MidasDB.listings[ahKey] or {}
-  MidasDB.listings[ahKey][id] = { t = now, l = list }
+  -- kind: "commodity" (buy by quantity) or "item" (buy a specific auction)
+  MidasDB.listings[ahKey][id] = { t = now, l = list, k = kind }
 end
 
 -- The item had no listings when searched live: keep its history but show zero quantity.

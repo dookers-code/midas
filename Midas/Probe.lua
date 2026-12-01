@@ -16,6 +16,7 @@ local NAMESPACES = {
     "GetNumItemSearchResults", "HasSearchResults", "RequestMoreCommoditySearchResults", "RequestMoreItemSearchResults",
     "GetCommoditySearchResultsQuantity", "HasFullCommoditySearchResults", "HasFullItemSearchResults",
     "IsThrottledMessageSystemReady", "HasFullBrowseResults", "RequestMoreBrowseResults", "HasMoreBrowseResults",
+    "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase", "PlaceBid",
     "GetNumBidTypes", "GetBidInfo", "GetAvailablePostCount", "CalculateCommodityDeposit", "CalculateItemDeposit" },
   C_TradeSkillUI = { "GetRecipeInfo", "GetRecipeSchematic", "GetAllRecipeIDs", "GetBaseProfessionInfo" },
   C_Container = { "GetContainerItemInfo", "GetContainerNumSlots" },

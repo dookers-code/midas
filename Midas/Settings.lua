@@ -5,7 +5,6 @@ ns.defaults = {
   undercut = 1,      -- copper to undercut by when posting (0 = match the lowest price)
   staleHours = 48,   -- scan data older than this is shown dimmed
   tooltip = true,    -- show Midas lines in item tooltips
-  liveMode = "fast", -- group live search: "fast" (price + quantity) or "full" (every listing)
   chatDebug = false, -- print scan progress/debug lines to chat (/midas debug)
 }
 
