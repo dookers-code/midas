@@ -11,6 +11,7 @@ Probe.lua
 Prices.lua
 Scanner.lua
 Tooltip.lua
+Search.lua
 UI.lua
 UI_Scan.lua
 UI_Prices.lua

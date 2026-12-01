@@ -132,6 +132,48 @@ function UI.List(parent, opts)
   return list
 end
 
+-- Popup menu: a scrollable list of { text, value } entries under an anchor frame. Clicking an entry
+-- calls onPick(value); clicking anywhere else closes it. (No dependency on Blizzard dropdown templates.)
+function UI.Menu(anchor, entries, onPick)
+  local m = UI._menu
+  if not m then
+    m = UI.Box(UIParent, nil, 0.05, 0.05, 0.07, 0.98)
+    m:SetFrameStrata("FULLSCREEN_DIALOG")
+    m:SetClampedToScreen(true)
+    m:Hide()
+    local catcher = CreateFrame("Button", nil, UIParent)
+    catcher:SetAllPoints(UIParent)
+    catcher:SetFrameStrata("FULLSCREEN")
+    catcher:Hide()
+    catcher:SetScript("OnClick", function() m:Hide() end)
+    m:SetScript("OnShow", function() catcher:Show() end)
+    m:SetScript("OnHide", function() catcher:Hide() end)
+    local area = CreateFrame("Frame", nil, m)
+    area:SetPoint("TOPLEFT", 2, -2)
+    area:SetPoint("BOTTOMRIGHT", -2, 2)
+    m.list = UI.List(area, {
+      rowHeight = 20, rows = 18,
+      build = function(row)
+        row.text = UI.Text(row, "", "GameFontHighlight")
+        row.text:SetPoint("LEFT", 6, 0)
+        row:SetScript("OnClick", function(self)
+          local pick = m.onPick
+          m:Hide()
+          if pick then pick(self.value) end
+        end)
+      end,
+      update = function(row, d) row.value = d.value; row.text:SetText(d.text) end,
+    })
+    UI._menu = m
+  end
+  m.onPick = onPick
+  m:SetSize(250, math.min(#entries, 18) * 20 + 4)
+  m:ClearAllPoints()
+  m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+  m.list:SetData(entries)
+  m:Show()
+end
+
 ---------------------------------------------------------------------------
 -- Main window
 ---------------------------------------------------------------------------
