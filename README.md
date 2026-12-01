@@ -23,3 +23,6 @@ Set `WOW_DIR` if the game is not at `/mnt/d/Blizzard Games/World of Warcraft/_fo
   inside NPC GUIDs is a layer id and must not be used.
 - Full scans (`ReplicateItems`) have roughly a 15 minute cooldown per AH; quick scans use browse queries.
 - Auctionator and TSM are proprietary and are not used as references.
+
+## License
+All rights reserved; published for viewing only. See `LICENSE`.
