@@ -1,6 +1,7 @@
 //! The Midas desktop app: the portal page in a native window. The page asks for data with Tauri
 //! *commands* (the functions marked `#[tauri::command]` below) instead of the Python portal's
-//! `/api/...` web addresses, and each command answers from `midas-core`.
+//! `/api/...` web addresses, and each command answers from `midas-core`. A watcher thread reloads
+//! when the game writes Midas.lua and sends the page an *event* so it redraws by itself.
 
 // Without this, Windows opens a console window next to the app in release builds.
 // `cfg_attr(condition, attribute)` applies the attribute only when the condition is true:
@@ -8,11 +9,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use midas_core::data::{ArchiveMode, ScanInfo, SearchResult};
 use midas_core::portal::{self, GroupsView, ItemView, Logs, Portal, StateView};
 use midas_core::{archive, saved};
-use tauri::State;
+// `Emitter` and `Manager` are traits: importing them is what makes `app.emit(...)` and `app.state()`
+// available as methods. (A trait's methods can only be called where the trait is in scope.)
+use tauri::{AppHandle, Emitter, Manager, State};
 
 // ------------------------------------------------------------------------------------------------
 // Shared state
@@ -98,17 +102,56 @@ async fn reload(portal: State<'_, Shared>) -> Result<StateView, String> {
     Ok(lock(&portal)?.reload().state(portal::now()))
 }
 
+/// The event the page listens for: "the data changed, draw again".
+const DATA_CHANGED: &str = "data-changed";
+
+/// How often the watcher looks at the files' times. Checking is a couple of `stat` calls, so this costs nothing.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+
+/// Runs on its own thread for as long as the app is open. When the game writes Midas.lua (`/reload`,
+/// logout), load it right away (archiving new scans) and tell the page, so it redraws without a click.
+fn watch(app: AppHandle) {
+    loop {
+        std::thread::sleep(WATCH_EVERY);
+        // `app.state()` finds the value given to `.manage()`, by its type.
+        let portal = app.state::<Shared>();
+        let Ok(mut p) = portal.lock() else {
+            return; // poisoned: something already went badly wrong, stop watching
+        };
+        if p.files_changed() {
+            p.current(); // load now, so the page's requests after the event are instant
+                         // `drop` ends the guard's life early: unlock *before* telling the page, because the page
+                         // will immediately call commands that need the lock.
+            drop(p);
+            // `emit` sends an event to every window. `()` is the "nothing" value: the event carries no data.
+            if let Err(e) = app.emit(DATA_CHANGED, ()) {
+                eprintln!("could not tell the page about new data: {e}");
+            }
+        }
+    }
+}
+
 fn main() {
     // Same places as the `midas` command: WOW_DIR / MIDAS_DB if set, otherwise the defaults.
-    // Read-only for now: the app shows the archive but doesn't add scans to it yet.
+    // New scans in Midas.lua are added to the archive on every load, like `midas archive` and the
+    // Python portal. Let only one program write to a given midas.sqlite.
     let portal = Portal::new(
         saved::wow_dir(),
         archive::default_path(),
-        ArchiveMode::ReadOnly,
+        ArchiveMode::AddNewScans,
     );
 
     tauri::Builder::default()
         .manage(Mutex::new(portal))
+        // `setup` runs once, after the app starts and before the window shows.
+        .setup(|app| {
+            // `std::thread::spawn` starts a new thread running the closure. `move` makes the closure
+            // take ownership of `handle`: the thread may outlive this function, so it can't borrow
+            // anything from here. An `AppHandle` is cheap to clone and is `Send`, so it may cross over.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || watch(handle));
+            Ok(())
+        })
         // `generate_handler!` lists the commands the page may call by name.
         .invoke_handler(tauri::generate_handler![
             state, search, item, groups, scans, logs, reload

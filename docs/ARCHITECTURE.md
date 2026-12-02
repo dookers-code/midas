@@ -72,7 +72,7 @@ split one AH into several price tables).
 - JSON API: `/api/state`, `/api/search?q=&ah=&sort=&desc=&limit=`, `/api/item?id=`, `/api/groups?ah=`, `/api/scans`,
   `/api/logs`, `/api/reload`. The page is plain JavaScript with no external files; charts are hand-drawn SVG.
 
-### The Rust app (`rust/`, in progress)
+### The Rust app (`rust/`)
 A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chosen stack; see `rust/README.md`).
 - `midas-core`: `prices` (ports of `market_value`, `trend`, `ah_label`) and `saved` (loads `Midas.lua` by running
   it in a sandboxed Lua 5.4 with no standard libraries, then converting `MidasDB` to typed structs with serde;
@@ -92,6 +92,9 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
   calls `window.__TAURI__.core.invoke("<name>", params)` when running in the app (`withGlobalTauri`), else
   `fetch("/api/<name>")`, so one page serves both. The commands (`state`, `search`, `item`, `groups`, `scans`,
   `logs`, `reload`) share one `Mutex<Portal>` and are `async` so a slow load never blocks the window thread.
+  A watcher thread checks the SavedVariables times every 2 s (`Portal::files_changed`); on a change it reloads,
+  archiving new scans (`ArchiveMode::AddNewScans`), and emits `data-changed`, which makes the page call `render()`.
+  `cargo tauri build` (from `rust/midas-app`) makes the `.msi`.
 - `midas-cli`: the `midas` command (`stats`, `search`, `archive`, with clap). Defaults to the Windows game folder
   (`WOW_DIR` overrides) and to `midas.sqlite` at the repo root (`MIDAS_DB` or `--db` override). Only `archive` writes.
 - Its output must match the Python portal. Checked on real data: `midas stats` against `ingest.load_saved`;

@@ -29,8 +29,8 @@ rust/
     ├── icons/          the gold coin, at the sizes Tauri wants
     └── src/main.rs
 ```
-Coming next: step 5c, refreshing the page by itself when the game writes Midas.lua, archiving new scans,
-and an installer.
+The app is complete as a portal replacement. Later ideas: character pages (needs a snapshot module in the
+addon) and Blizzard API snapshots (see docs/FEATURES.md).
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -312,3 +312,54 @@ expected: the app only reads the archive for now, and step 5c turns archiving on
    freeze while it loads.
 4. Change `"${1}${2}"` in `plain` to `"${1} ${2}"` and run `cargo test plain`. Which assertion catches it? (The
    test line copied from Python didn't: its coins have no space before them.)
+
+### Lesson 5c: threads, events, release builds (PR: desktop app, part 3)
+Read `fn watch` and the `setup` call in `midas-app/src/main.rs`, then `Portal::files_changed` in
+`midas-core/src/portal.rs`.
+
+- **Starting a thread.** `std::thread::spawn(move || watch(handle))` runs `watch` alongside everything else.
+  The closure must own everything it uses (`move`), because the thread can outlive the function that started
+  it. Rust calls that requirement `'static`: nothing borrowed from a stack frame that might be gone. That's why
+  the code clones an `AppHandle` (a cheap reference to the running app) and moves the clone in.
+- **Commands vs events.** A command is the page asking Rust something and waiting for the answer. An *event* is
+  Rust telling the page something without being asked: `app.emit("data-changed", ())` on the Rust side, and
+  `window.__TAURI__.event.listen("data-changed", ...)` on the page. `core:default` in the capabilities already
+  allows listening.
+- **Traits must be in scope.** `emit` comes from the `Emitter` trait and `state` from `Manager`. Calling
+  `app.emit(...)` without `use tauri::Emitter` fails with "method not found", even though `AppHandle`
+  implements it. The compiler's error message suggests the `use` line.
+- **`drop` to unlock early.** A `MutexGuard` unlocks when it's dropped. `drop(p)` does that before emitting,
+  so the page's next commands don't wait on a lock the watcher no longer needs.
+- **Polling instead of a file-watching crate.** Checking two file times every 2 seconds costs nothing, needs
+  no new dependency, and also works if the game folder is on a network drive. A watcher crate like `notify` is
+  the better choice when watching many files.
+- **Archiving on load.** The app now uses `ArchiveMode::AddNewScans`, so each `/reload` adds new scans to
+  `midas.sqlite`, as `midas archive` does. Keep one writer per database: the app and `midas archive` on this
+  Windows copy are fine one after the other, but don't point the Python portal at the same file.
+- **Release builds and the installer.** `cargo tauri build` compiles with `--release` (optimized, no console
+  window thanks to the `cfg_attr` from Lesson 5a) and bundles an `.msi` with the WiX toolset. Tauri downloads
+  WiX the first time. `bundle.targets` in `tauri.conf.json` says which installers to make.
+- **Paths baked in at compile time.** `archive::default_path()` uses `env!("CARGO_MANIFEST_DIR")`, so the
+  installed app on this machine still finds `F:\WoW Stuff\midas\midas.sqlite`. On another machine, set `MIDAS_DB`.
+
+**Checked:** with `WOW_DIR` and `MIDAS_DB` pointed at scratch copies, the app archived the one scan still
+waiting in Midas.lua (13 of 13 archived, `addedOnLoad: 1`). Touching the copy of Midas.lua made the page receive
+one `data-changed` event within the 2-second poll. The data reloaded and nothing was archived twice.
+
+Build the installer (once: `cargo install tauri-cli --version "^2" --locked`, which takes a few minutes):
+```powershell
+cd midas-app
+cargo tauri build
+```
+The `.msi` lands in `rust\target\release\bundle\msi\`. Install it and Midas is in the Start menu.
+
+**What you should see:** leave the app open, `/reload` in game, and within a couple of seconds the page redraws
+on its own with "read just now". After a scan, the Scans page shows the new scan as archived.
+
+**Try it yourself**
+1. Change `WATCH_EVERY` to 10 seconds, `/reload` in game, and time how long the app takes to notice.
+2. Make the event carry data: emit `p.current().state(portal::now())` instead of `()`, and in the page read it
+   from `event.payload` (log it to the console).
+3. Comment out `use tauri::Emitter` and read the compiler's error. What does it suggest?
+4. Replace the polling loop with the `notify` crate (`RecommendedWatcher` on the SavedVariables folder). Which
+   one do you prefer, and why?

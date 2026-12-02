@@ -86,6 +86,15 @@ impl Portal {
             .get_or_insert_with(|| Snapshot::load(stamp, archive_path, mode))
     }
 
+    /// Has the game written `Midas.lua` since the data was loaded? `false` before the first load: there is
+    /// nothing on screen to refresh yet. (The desktop app's watcher thread asks this every few seconds.)
+    pub fn files_changed(&self) -> bool {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        snapshot.stamp != stamp(&saved::saved_files(&self.wow))
+    }
+
     /// Read everything again now, even if nothing changed (the Reload button).
     pub fn reload(&mut self) -> &Snapshot {
         self.snapshot = None;
@@ -758,7 +767,12 @@ mod tests {
         std::fs::write(&file, r#"MidasDB = { names = { [1] = "One" } }"#).unwrap();
 
         let mut portal = Portal::new(wow.clone(), wow.join("none.sqlite"), ArchiveMode::ReadOnly);
+        assert!(
+            !portal.files_changed(),
+            "nothing loaded yet, so nothing to refresh"
+        );
         assert_eq!(portal.current().data.db.names.len(), 1);
+        assert!(!portal.files_changed());
 
         // Write a new version and move its time forward (file times can be too coarse to see the change).
         std::fs::write(
@@ -773,6 +787,7 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
+        assert!(portal.files_changed());
         assert_eq!(
             portal.current().data.db.names.len(),
             2,

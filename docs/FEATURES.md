@@ -40,7 +40,7 @@ yet seen working in the client. **Idea** = not built.
 | **Items**: search with the same query language as the Prices tab, sortable columns, per-AH picker | Verified | `t:`/`c:`/`s:` category terms are ignored (categories come from the game client, not saved data). Extra filter `trend<-10` |
 | **Item page**: lowest / market value / 7-day change / quantity, price-over-time chart (scan history + price DB samples), saved listing ladder with cumulative cost, every archived scan of the item | Verified | Seller names are left out, as in the tooltip |
 | **Groups**, **Scans**, **Logs** pages | Verified | Logs have UI escape codes stripped |
-| `rust/midas-app`: the same page in a native window, answered by Rust (`cargo run -p midas-app`) | Built; every view checked in the app's WebView over DevTools, not yet seen by the user | Same JSON as the Python portal on real data. Reads the archive only (no archiving yet) |
+| `rust/midas-app`: the same page in a native window, answered by Rust (`cargo run -p midas-app`) | Built; every view checked in the app's WebView over DevTools, not yet seen by the user | Same JSON as the Python portal on real data. Redraws by itself within ~2 s when the game writes `Midas.lua`, archives new scans on load, installs from an `.msi` (`cargo tauri build`). Meant to replace `tools/portal.py` on Windows; the Python portal stays as the reference implementation |
 
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
