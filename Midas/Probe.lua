@@ -5,7 +5,13 @@ local GLOBALS = {
   "QueryAuctionItems", "GetNumAuctionItems", "GetAuctionItemInfo", "GetOwnerAuctionItems",
   "PostAuction", "StartAuction", "CancelAuction", "ClickAuctionSellItemButton",
   "GetTradeSkillInfo", "GetNumTradeSkills", "SendMail", "GetInboxItem", "ItemLocation",
+  -- character snapshots (Chars.lua)
+  "GetProfessions", "GetProfessionInfo", "GetNumSkillLines", "GetSkillLineInfo", "GetInboxNumItems",
+  "GetInboxHeaderInfo", "UnitClass", "UnitRace", "UnitLevel", "GetMoney",
 }
+-- Container numbering differs between clients; Chars.lua reads these to find the bag and bank ids.
+local CONSTANTS = { "NUM_BAG_SLOTS", "NUM_REAGENTBAG_SLOTS", "NUM_BANKBAGSLOTS", "BANK_CONTAINER",
+  "REAGENTBANK_CONTAINER", "ATTACHMENTS_MAX_RECEIVE" }
 local NAMESPACES = {
   C_AuctionHouse = { "SendBrowseQuery", "SendSearchQuery", "ReplicateItems", "GetNumReplicateItems",
     "GetReplicateItemInfo", "PostItem", "PostCommodity", "CancelAuction", "GetOwnedAuctions",
@@ -27,6 +33,14 @@ function ns.RunProbe()
   local r = { time = time(), build = { GetBuildInfo() }, project = WOW_PROJECT_ID,
               globals = {}, namespaces = {} }
   for _, name in ipairs(GLOBALS) do r.globals[name] = type(_G[name]) end
+  r.constants = {}
+  for _, name in ipairs(CONSTANTS) do r.constants[name] = tostring(_G[name]) end
+  if Enum and type(Enum.BagIndex) == "table" then
+    local vals = {}
+    for k, v in pairs(Enum.BagIndex) do vals[#vals + 1] = tostring(k) .. "=" .. tostring(v) end
+    table.sort(vals)
+    r.constants.BagIndex = table.concat(vals, ", ")
+  end
   for nsName, fns in pairs(NAMESPACES) do
     local t = _G[nsName]
     local out = { exists = type(t) == "table" }

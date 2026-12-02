@@ -128,7 +128,11 @@ end
 
 -- slash commands
 local cmd = _G.SlashCmdList.MIDAS
-for _, c in ipairs({ "", "help", "ah", "price 10", "price item:11", "debug", "debug" }) do try("/midas " .. c, cmd, c) end
+for _, c in ipairs({ "", "help", "ah", "price 10", "price item:11", "debug", "debug", "chars", "probe" }) do try("/midas " .. c, cmd, c) end
+if not (MidasDB.chars and MidasDB.chars["Player-6933-0ABC"] and MidasDB.chars["Player-6933-0ABC"].bags[10] == 30) then
+  note("/midas chars", "did not record the character's bags")
+end
+if not (MidasDB.probe and MidasDB.probe.constants) then note("/midas probe", "did not record the container constants") end
 
 -- exercise button handlers on every built panel frame
 local function clickAll(frame, where, depth)

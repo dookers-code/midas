@@ -42,6 +42,14 @@ yet seen working in the client. **Idea** = not built.
 | **Groups**, **Scans**, **Logs** pages | Verified | Logs have UI escape codes stripped |
 | `rust/midas-app`: the same page in a native window, answered by Rust (`cargo run -p midas-app`) | Built; every view checked in the app's WebView over DevTools, not yet seen by the user | Same JSON as the Python portal on real data. Redraws by itself within ~2 s when the game writes `Midas.lua`, archives new scans on load, installs from an `.msi` (`cargo tauri build`). Meant to replace `tools/portal.py` on Windows; the Python portal stays as the reference implementation |
 
+### Character snapshots (`Chars.lua`, for the app's character pages)
+| Feature | Status | Notes |
+|---|---|---|
+| Per-character record in `MidasDB.chars`: name, class, level, gold, bags, professions (login, logout, `/reload`) | Simulated | Professions come from `GetProfessions` or, on older clients, the skill list's English "Professions" / "Secondary Skills" headers |
+| Bank contents (while the bank is open), mail attachments and gold (while the mailbox is open) | Simulated | Bank container ids come from `NUM_BAG_SLOTS` etc.; `/midas probe` records them so they can be checked |
+| Your auctions, asked for 3 s after the AH opens (skipped during scans or when throttled) | Simulated | Stores the game's `buyoutAmount` as given; whether it is per unit for commodities is unconfirmed |
+| Gold history (one sample per hour at most, 400 kept) and `/midas chars` (every character, richest first, total) | Simulated | |
+
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
 - Posting below the vendor price, or far below market, always asks for confirmation.
@@ -64,8 +72,8 @@ Roughly in the order they would be most useful. None of these are built.
    protected calls need one real click each).
 2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
    group and post it item by item with one click each.
-3. **Character portal** (below). The market-data half exists (`tools/portal.py`); the character half needs the
-   snapshot module.
+3. **Character portal** (below). The market-data half exists (the app and `tools/portal.py`); the addon's snapshot
+   module is built (step 6a, not yet seen in game); the app's character pages are next (step 6b).
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
 5. **Crafting profit**: read recipes from the trade skill UI, price reagents from the price DB, show profit per
    craft and a crafting queue.
@@ -89,7 +97,7 @@ copy of anything: it is designed from scratch around Midas's own data.
 - **Most valuable holdings** across all characters, and an **Inventory** search ("where is my Peacebloom?").
 - Later: **Ledger** (sales vs purchases) and **Crafting** pages once those features exist.
 
-**What the addon would need to record** (new, nothing records this today):
+**What the addon would need to record** (now built as `Chars.lua`, see "Character snapshots" above):
 - A per-character snapshot saved at logout and when the bank, mail or AH are opened:
   `name, realm, class, faction, level, money, time`, item counts for **bags / bank / mail / own auctions**, and
   professions with skill ranks. SavedVariables are account-wide, so one `MidasDB.chars[...]` table can hold all alts.
