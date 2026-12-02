@@ -23,7 +23,7 @@ still an idea.
 
 ## Quick start
 ```bash
-tools/deploy.sh                      # copy Midas/ into the game's Interface/AddOns folder
+tools/deploy.sh                      # copy Midas/ into the game's AddOns folder (Windows: tools\deploy.ps1, see Everyday workflow)
 # in game: /reload, open an auction house, /midas, Scan tab -> Quick scan (or Full scan)
 # then /reload once more so the game writes SavedVariables to disk
 tools/ingest.py                      # add the new scans to midas.sqlite (price history)
@@ -37,7 +37,8 @@ Other commands: `/midas scan`, `quick`, `price <item id or link>`, `ah`, `debug`
 
 ## Everyday workflow
 1. Edit the addon in `Midas/`.
-2. `luac5.1 -p Midas/*.lua` and the tests (below), then `tools/deploy.sh`, then `/reload` in game.
+2. `luac5.1 -p Midas/*.lua` and the tests (below), then deploy (`tools/deploy.sh` in WSL, or on Windows
+   `powershell -ExecutionPolicy Bypass -File tools\deploy.ps1`), then `/reload` in game.
 3. Scan at an auction house, `/reload`, run `tools/ingest.py` to archive the scans.
 4. If something misbehaves, see the troubleshooting section of [docs/CLIENT-NOTES.md](docs/CLIENT-NOTES.md):
    almost every problem so far was diagnosed from `!BugGrabber.lua` and the logs inside `Midas.lua`.
@@ -56,7 +57,7 @@ agrees: several bugs only showed up in the real client. Keep the stubs faithful 
 ## Repository layout
 ```
 Midas/        the addon (Lua 5.1 only: no //, goto, continue, bit operators)
-tools/        deploy.sh (copy to the game), ingest.py (SavedVariables -> SQLite), portal.py + portal.html (local web page)
+tools/        deploy.sh / deploy.ps1 (copy to the game), ingest.py (SavedVariables -> SQLite), portal.py + portal.html (local web page)
 tests/        unit tests, plus ui_smoke.lua (end-to-end against a simulated client)
 docs/         the documentation above
 midas.sqlite  your scan history (git-ignored; back it up yourself)

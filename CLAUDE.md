@@ -26,7 +26,9 @@ tools that read its saved data. A solo project used every day in the real game.
 | Game | `/mnt/d/Blizzard Games/World of Warcraft/_forever_` (`WOW_DIR`) | `D:\Blizzard Games\World of Warcraft\_forever_` |
 | Saved data | `WTF/Account/*/SavedVariables/Midas.lua` under the game folder | same |
 
-`tools/deploy.sh` (bash + rsync) copies `Midas/` into the game's AddOns folder, so addon work currently happens in WSL.
+Deploy (copy `Midas/` into the game's AddOns folder) from either side: `tools/deploy.sh` (bash + rsync) in WSL, or
+`powershell -ExecutionPolicy Bypass -File tools\deploy.ps1` (robocopy) on Windows; both copy the clone they live in.
+The Lua tests still need `lua5.1`, which is installed in WSL: run them there against `/mnt/f/WoW Stuff/midas`.
 The game writes SavedVariables only on `/reload` or logout.
 
 ## Checks
