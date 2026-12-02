@@ -29,6 +29,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Tooltip.lua` | Item tooltip lines (AH price, lowest, trend, Shift total) and the Shift refresh |
 | `Search.lua` | Item classification (class/subclass) and the query language |
 | `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
+| `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
 | `UI.lua` | UI toolkit and the main window (below) |
 | `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Settings.lua` | One tab each |
 | `UI_AHTab.lua` | The "Midas" button on the auction house frame; docks the main window over the AH |
@@ -42,6 +43,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `lastScan[ahKey]` | `{ full, quick, zone, quickRows }` | Times of the last scans and the row count of the last quick scan (for progress estimates) |
 | `names[itemID]` | string | Item-name cache (names load lazily) |
 | `groups[]` | `{ name, created, entries = {{type="item",id}, {type="query",text}} }` | Groups |
+| `chars[playerGUID]` | `{ name, server, class, race, faction, level, money, gold = {{t,m}…}, bags, bank, mail = {[itemID]=count}, mailGold, auctions = {{id,q,p,sold}…}, profs = {{name,rank,max}…}, seen = {bags,bank,mail,auctions}, updated }` | One record per character (SavedVariables are account-wide). Each place is kept from its last visit: `seen[place]` says when. `gold`: at most one sample per hour, unchanged amounts once a day, 400 kept. `p` is the game's `buyoutAmount` as given |
+| `charLog` | array of strings (capped) | Snapshot steps that failed |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |
 | `log`, `shopLog`, `postLog` | arrays of strings (capped) | Diagnostics; **the first thing to read when something fails** |
@@ -155,6 +158,7 @@ and build lazily. The main window can **dock** into another frame (`UI.Dock/Undo
 | `test_search.lua` | Query language, item classification, money formatting |
 | `test_prices.lua` | Sample timestamps, trimming, trend, legacy records, number formatting |
 | `test_groups.lua` | Group model, saved searches, pasted names, bag stacks |
+| `test_chars.lua` | Character snapshots: container ids, counting, gold history rules, bank/mail/auction events, the owned-auctions request, failures logged |
 | `test_live.lua` | Live search runner: throttling, timeouts, cancel, summaries |
 | `test_shop.lua` | Purchase state machine, price guard, game errors, call ordering |
 | `test_post.lua` | Money parsing, suggestions, warnings, duration detection, item kind, post state machine |

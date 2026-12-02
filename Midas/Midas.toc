@@ -16,6 +16,7 @@ Post.lua
 Tooltip.lua
 Search.lua
 Groups.lua
+Chars.lua
 UI.lua
 UI_Scan.lua
 UI_Prices.lua

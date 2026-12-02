@@ -17,7 +17,10 @@ SlashCmdList.MIDAS = function(msg)
     ns.SetS("chatDebug", not ns.S("chatDebug"))
     ns.Print("chat debug output " .. (ns.S("chatDebug") and "on" or "off"))
   elseif cmd == "help" then
-    ns.Print("/midas (window) | scan | quick | price <item> | ah | debug | probe | ahframe")
+    ns.Print("/midas (window) | scan | quick | price <item> | ah | chars | debug | probe | ahframe")
+  elseif cmd == "chars" then
+    ns.Chars.Snapshot("self")   -- so the current character is up to date in the list
+    for _, line in ipairs(ns.Chars.Lines()) do ns.Print(line) end
   elseif cmd == "probe" then
     ns.RunProbe()
   elseif cmd == "scan" then
