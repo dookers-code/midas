@@ -16,7 +16,10 @@ rust/
 │       ├── saved.rs    SavedVariables/Midas.lua -> typed structs + their tests
 │       ├── query.rs    the search language: parse `herb mv>5g g:flasks`, match rows
 │       ├── data.rs     rows per item, price history, groups, the search itself, loading everything
-│       └── archive.rs  the scan archive midas.sqlite: read history, add new scans
+│       ├── archive.rs  the scan archive midas.sqlite: read history, add new scans
+│       └── portal.rs   what the page asks for (state, item, groups, scans, logs) as JSON, reload on change
+│   └── examples/
+│       └── portal_json.rs  prints any portal view as JSON (for comparing with Python)
 ├── midas-cli/          the `midas` command
 │   └── src/main.rs
 └── midas-app/          the desktop app (Tauri): tools/portal.html in a native window
@@ -26,7 +29,8 @@ rust/
     ├── icons/          the gold coin, at the sizes Tauri wants
     └── src/main.rs
 ```
-Coming next: step 5b, connecting the app's page to midas-core.
+Coming next: step 5c, refreshing the page by itself when the game writes Midas.lua, archiving new scans,
+and an installer.
 
 ## Commands (run from this `rust/` folder)
 ```powershell
@@ -40,6 +44,8 @@ cargo run -p midas-cli --release -- stats  # same, optimized (slower to build, m
 cargo run -p midas-cli --release -- search herb "mv>5g" --sort mv --desc  # quote words with < or >
 cargo run -p midas-cli --release -- search --help                         # every search option
 cargo run -p midas-cli --release -- archive  # add new scans from Midas.lua to midas.sqlite
+cargo run -p midas-app                   # the desktop app
+cargo run -p midas-core --example portal_json -- item 2447  # one portal view as JSON
 ```
 The build output goes into `rust/target/` (ignored by git). The first build compiles Lua and SQLite
 from C source, so it takes a minute or two; after that only changed code is rebuilt.
@@ -240,3 +246,69 @@ from Rust.
    The build script copies it in, so the app shows it without any other step.
 3. Set `"csp": null`, run the app, and press F12 (devtools open in debug builds). Then restore the CSP and
    look for errors in the Console tab. The CSP is what blocks a page from loading anything it shouldn't.
+
+### Lesson 5b: commands, shared state, serde both ways (PR: desktop app, part 2)
+Read `midas-core/src/portal.rs` first, then `midas-app/src/main.rs`, then the `api()` function in
+`tools/portal.html`.
+
+- **Serde in the other direction.** Step 2 used `Deserialize` to read Lua tables into structs. Now
+  `#[derive(Serialize)]` turns structs *into* JSON for the page. The page was written for the Python portal's
+  short keys, so:
+  - `#[serde(rename = "m")]` renames one field (the Rust code still says `min`).
+  - `#[serde(rename_all = "camelCase")]` renames every field of a struct (`loaded_at` → `loadedAt`).
+  - `#[serde(flatten)]` on a `HashMap` (in `LastScan`) collects every key the struct doesn't name, so nothing
+    from the file gets lost on the way to the page.
+  - `Option<T>` becomes `null` when it's `None`, which the page shows as "–".
+- **Tauri commands.** A `#[tauri::command]` function can be called from JavaScript by name:
+  `invoke("item", { id: 2447 })`. Tauri reads the arguments out of the JSON with serde and turns the return value
+  back into JSON. A `Result<T, String>` return means an `Err` arrives in JavaScript as a rejected promise.
+  `generate_handler![...]` lists the commands the page may call.
+- **Shared state: `Mutex`, `Send` and `Sync`.** Commands can run at the same time on different threads, and all
+  of them need the one `Portal`. Rust only lets a value be shared between threads if its type says that's safe:
+  - `Send` means a value may *move* to another thread.
+  - `Sync` means *references* to it may be shared between threads.
+  
+  The compiler works these out by itself and refuses to build anything that breaks them. `Mutex<Portal>` is
+  `Sync`: `lock()` hands out one guard at a time, and the guard unlocks when it goes out of scope (no "forgot to
+  unlock" bugs). `.manage(Mutex::new(portal))` gives it to Tauri, and each command asks for `State<'_, Mutex<Portal>>`.
+- **Poisoning.** If a thread panics while holding the lock, the mutex is *poisoned* and `lock()` returns `Err`.
+  `fn lock` turns that into a message for the page instead of crashing the app.
+- **`async` commands.** A plain command runs on the window's own thread, so a 2-second load would freeze the
+  window. An `async fn` command runs on Tauri's thread pool instead.
+- **Borrowing parts of a struct.** `Portal::current` borrows `self.snapshot` mutably while a closure reads
+  `self.archive_path`. Rust allows this because the two fields don't overlap. A method call like `self.load()`
+  in the closure would borrow *all* of `self` and fail to compile. `get_or_insert_with` fills an `Option` only
+  when it's empty.
+- **`LazyLock` statics.** `static TEXTURE: LazyLock<Regex>` compiles each log-cleaning pattern once, the first
+  time it's used, and is safe if two threads get there at the same moment.
+- **Examples.** `midas-core/examples/portal_json.rs` is a small extra program that uses the library like any
+  other crate would. `cargo run -p midas-core --example portal_json -- state` runs it.
+
+**Checked against Python.** I ran `portal_json` and the Python `Data` class on the same `Midas.lua` and a copy of
+`midas.sqlite`, then compared the JSON key by key. `state`, `scans`, `logs`, `groups`, five searches and 43 item
+pages were all identical. The items were random ones plus ones with listings, long histories, big trends and
+groups. I also opened the real app window with remote debugging on and walked every view: items, an item page,
+groups, scans, logs, a filtered search and the Reload button. There were no console errors.
+
+**Known difference.** If a list in `Midas.lua` has a hole (`[1] = "a", [3] = "c"`), loading stops at the hole,
+while Python skips the gap and keeps `"c"`. Your current file has no holes (logs and scans compare identical),
+and the addon doesn't write them, so this is noted rather than fixed.
+
+Run it:
+```powershell
+cargo run -p midas-app
+```
+**What you should see:** your items in the Items table, the AH picker, "scan Xh ago / read just now" in the
+header, and every tab working. `/reload` in game, then click another tab in the app: the header's "read" time
+resets, because every request checks whether Midas.lua changed. The Scans page says "Archiving is off". That's
+expected: the app only reads the archive for now, and step 5c turns archiving on.
+
+**Try it yourself**
+1. Add a `"count"` field to `GroupView` (the number of items) with `#[derive(Serialize)]` doing the work, and
+   check it with `portal_json -- groups`.
+2. Write a command `item_name(id: u32) -> Result<Option<String>, String>` and call it from the devtools console
+   (F12): `await window.__TAURI__.core.invoke("item_name", { id: 2447 })`.
+3. Remove `async` from the `state` command, make the load slow (open a big Midas.lua), and notice the window
+   freeze while it loads.
+4. Change `"${1}${2}"` in `plain` to `"${1} ${2}"` and run `cargo test plain`. Which assertion catches it? (The
+   test line copied from Python didn't: its coins have no space before them.)

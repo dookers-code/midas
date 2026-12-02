@@ -9,20 +9,29 @@
 
 use std::collections::HashSet;
 
+use serde::Serialize;
+
 use crate::saved::ItemId;
 
 /// One item as the search sees it: the numbers a filter can test.
 /// (Built from the saved data by the `data` module; kept here so a query can be tested on its own.)
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Serialize` lets the desktop app send rows to the page as JSON. The page was written for the Python
+/// portal's short keys (`m`, `q`, `t`), so `#[serde(rename)]` gives those names in JSON while the Rust
+/// fields keep readable ones.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Row {
     pub id: ItemId,
     pub name: Option<String>,
     /// Lowest unit price in copper (0 if unknown).
+    #[serde(rename = "m")]
     pub min: f64,
     /// Market value in copper (0 if unknown).
     pub mv: f64,
+    #[serde(rename = "q")]
     pub qty: f64,
     /// When the item was last seen (Unix seconds, 0 if never).
+    #[serde(rename = "t")]
     pub seen: i64,
     /// 7-day price change in percent, if there's enough history.
     pub trend: Option<f64>,

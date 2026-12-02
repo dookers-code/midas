@@ -158,7 +158,10 @@ function s(tag, attrs, ...kids) {
   for (const kid of kids.flat()) if (kid != null) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
+// In the desktop app (rust/midas-app) Tauri provides window.__TAURI__ and the page asks Rust directly:
+// "/api/search" becomes the "search" command. In a browser it asks tools/portal.py over HTTP.
 async function api(path, params) {
+  if (window.__TAURI__) return window.__TAURI__.core.invoke(path.replace(/^\/api\//, ""), params || {});
   const q = params ? "?" + new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== "")) : "";
   const r = await fetch(path + q);
   if (!r.ok) throw new Error(path + ": " + r.status);
@@ -243,7 +246,7 @@ async function render() {
     const node = await view(r, my);
     if (node && my === renderSeq) main.replaceChildren(...warn, node);
   } catch (e) {
-    main.replaceChildren(h("div", { class: "warn" }, "Could not reach the portal: " + e.message));
+    main.replaceChildren(h("div", { class: "warn" }, "Could not reach the portal: " + (e.message || e)));
   }
 }
 
@@ -393,7 +396,7 @@ function ladder(l) {
 }
 
 async function viewItem(r, my) {
-  const it = await api("/api/item", { id: r.arg });
+  const it = await api("/api/item", { id: Number(r.arg) });
   if (my !== renderSeq) return null;
   const name = itemName(it);
   document.title = name + " · Midas";

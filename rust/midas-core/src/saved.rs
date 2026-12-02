@@ -13,7 +13,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use mlua::{Lua, LuaOptions, LuaSerdeExt, StdLib, Value};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Where the game lives if `WOW_DIR` isn't set.
 pub const DEFAULT_WOW_DIR: &str = r"D:\Blizzard Games\World of Warcraft\_forever_";
@@ -187,14 +187,19 @@ impl From<Vec<f64>> for ScanItem {
     }
 }
 
-/// When each kind of scan last ran on one AH.
-#[derive(Debug, Default, Clone, Deserialize)]
+/// When each kind of scan last ran on one AH. (Also `Serialize`: the app passes it on to the page as is,
+/// and the `rename` below works in both directions, so JSON gets `quickRows` too.)
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct LastScan {
     pub full: Option<i64>,
     pub quick: Option<i64>,
     #[serde(rename = "quickRows")]
     pub quick_rows: Option<f64>,
+    /// Every other key (`zone`, ...), kept as it was. `flatten` means "the leftover keys of *this* table",
+    /// not a nested table, so they come back out at the same level when the app sends this to the page.
+    #[serde(flatten)]
+    pub other: HashMap<String, serde_json::Value>,
 }
 
 // ------------------------------------------------------------------------------------------------
