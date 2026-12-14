@@ -55,16 +55,24 @@ local function showDetail(e)
   d.sub:SetText(e.prof .. (e.recipe.learned and "" or "  |cffff6666not known yet|r"))
 
   local H = "|cffffd100"
-  local lines = { { H .. "Buy|r  |cff999999pay at most|r" } }
+  -- each reagent at TODAY's price (right; green at or under its usual price, orange over), usual price beside it
+  local lines = { { H .. "Buy|r  |cff999999today, each|r" } }
   for _, p in ipairs(e.parts) do
-    local note = ""
+    local note
     if p.source == "vendor" then note = "  |cff88ccffvendor|r"
-    elseif p.tag == "cheap" then note = ("  |cff55ff55cheap now %s|r"):format(ns.Money(p.low))
-    elseif p.tag == "pricey" then note = ("  |cffffaa00pricey now %s|r"):format(ns.Money(p.low)) end
-    lines[#lines + 1] = { ("%dx %s%s"):format(p.q, itemName(p.id), note),
-      p.each and ns.Money(p.each) or "|cffff6666no price|r" }
+    elseif p.each and p.today and math.abs(p.today - p.each) >= 1 then
+      note = "  |cff999999usually " .. ns.Money(p.each) .. "|r"
+    else note = "" end
+    local right = "|cffff6666no price|r"
+    if p.today then
+      right = ((p.each and p.today > p.each + 0.5) and "|cffffaa00" or "|cff55ff55") .. ns.Money(p.today) .. "|r"
+    end
+    lines[#lines + 1] = { ("%dx %s%s"):format(p.q, itemName(p.id), note), right }
   end
-  lines[#lines + 1] = { "|cffaaaaaaAll reagents|r", #e.missing > 0 and "|cff999999?|r" or ns.Money(e.cost) }
+  lines[#lines + 1] = { "|cffaaaaaaAll reagents today|r", e.costToday and ns.Money(e.costToday) or "|cff999999?|r" }
+  if e.costToday and math.abs(e.costToday - e.cost) >= 1 then
+    lines[#lines + 1] = { "|cffaaaaaa...at usual prices|r", ns.Money(e.cost) }
+  end
   if e.budget then   -- spend more than this on one craft's reagents and it loses money at today's sale price
     lines[#lines + 1] = { "|cffaaaaaaBreak-even (most to spend)|r", ns.Money(e.budget) }
   end
@@ -96,7 +104,8 @@ end
 local function refresh()
   if not panel.list then return end
   local key, db = R.PriceDB()
-  local rows = R.Rows(myGUID(), db, { knownOnly = panel.knownOnly, prof = panel.prof })
+  local listings = key and MidasDB.listings and MidasDB.listings[key]   -- fresh ladders price "today"
+  local rows = R.Rows(myGUID(), db, { knownOnly = panel.knownOnly, prof = panel.prof, listings = listings })
   R.Sort(rows, panel.sortBy, panel.desc)
   panel.data = rows
 

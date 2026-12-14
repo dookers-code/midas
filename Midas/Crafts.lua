@@ -182,18 +182,19 @@ function R.ItemValue(db, id)
 end
 
 -- Cost, sale value and profit of crafting one recipe once.
---   cost    = every reagent at its value x the amount needed
+--   cost    = every reagent at its usual value x the amount needed (costToday: at today's prices, see todayEach)
 --   sale    = the product's value x how many one craft makes (average of min and max), minus the AH cut
 --   profit  = sale - cost (at market value), margin = profit / cost; both nil when a price is missing
---   parts   = { { id, q, each, low, tag, vendor, source } }: each = market value, low = lowest listing now,
+--   parts   = { { id, q, each, low, today, todayFrom, tag, vendor, source } }: each = market value (usual),
+--             low = lowest listing now, today = what one costs today (ladder / lowest / usual / vendor),
 --             tag = "pricey" (now well above market) or "cheap" (now well below), for the buy list;
 --             vendor = a merchant's price (Vendor.lua), and when that's cheaper: each = vendor, source = "vendor"
 --   missing = reagent ids without a price
 -- Buying and selling guidance, so you don't overpay or sell into a crashed market:
 --   value / low = the product's market value / lowest listing now (one item)
 --   sellAt  = what to list one at: the lowest listing now, but never above market value
---   floor   = the lowest price one can sell at without losing money (break-even, after the AH cut)
---   now     = profit if sold at sellAt today (the realistic number); profit stays the at-market one
+--   floor   = the lowest price one can sell at without losing money, buying the reagents today (after the AH cut)
+--   now     = profit today: reagents at today's prices, sold at sellAt; profit stays the at-market one
 --   budget  = the most all reagents together may cost for one craft to break even at sellAt
 --   warn    = { { level = "bad" | "warn" | "good", text = "..." } }, worst first; flag = worst level
 R.DUMPED = 0.6     -- product's lowest under 60% of market: someone is dumping, or it's a mistake
@@ -210,9 +211,26 @@ local function lowest(db, id)
   return nil
 end
 
-function R.Evaluate(recipe, db, now)
+R.LADDER_AGE = 3600   -- saved listings younger than this (an hour) price "today" by walking up the ladder
+
+-- What `q` of an item cost right now, per item: the saved listing ladder when it's fresh (Shopping's live search
+-- fills it: 20 Icecap may need several listings), otherwise the lowest listing from the last scan, otherwise
+-- the usual price. Returns each, and "ladder" / "lowest" / "usual" for where it came from.
+local function todayEach(listings, db, id, q, now, usual)
+  local ls = listings and listings[id]
+  if ls and ls.l and ls.t and now - ls.t < R.LADDER_AGE and ns.Shop and ns.Shop.LadderCost then
+    local cost = ns.Shop.LadderCost(ls.l, q)
+    if cost and q > 0 then return cost / q, "ladder" end
+  end
+  local low = lowest(db, id)
+  if low then return low, "lowest" end
+  return usual, "usual"
+end
+
+-- listings (optional): MidasDB.listings[ahKey], for today's prices from the listing ladder.
+function R.Evaluate(recipe, db, now, listings)
   now = now or time()
-  local e = { cost = 0, parts = {}, missing = {}, warn = {} }
+  local e = { cost = 0, costToday = 0, parts = {}, missing = {}, warn = {} }
   local function warn(level, text, kind) e.warn[#e.warn + 1] = { level = level, text = text, kind = kind } end
   local function name(id) return (MidasDB.names and MidasDB.names[id]) or ("item " .. tostring(id)) end
 
@@ -241,7 +259,12 @@ function R.Evaluate(recipe, db, now)
       end
     end
     e.parts[#e.parts + 1] = part
-    if each then e.cost = e.cost + each * r.q
+    -- today's price: the vendor's when that's where it's bought, else what the AH asks right now
+    if part.source == "vendor" then part.today, part.todayFrom = part.each, "vendor"
+    elseif each then part.today, part.todayFrom = todayEach(listings, db, r.id, r.q, now, each) end
+    if each then
+      e.cost = e.cost + each * r.q
+      e.costToday = e.costToday + part.today * r.q
     else
       e.missing[#e.missing + 1] = r.id
       warn("bad", ("No price for %s yet: scan it before trusting this recipe."):format(name(r.id)))
@@ -260,10 +283,12 @@ function R.Evaluate(recipe, db, now)
   else
     warn("bad", ("No price for %s yet: scan it to see what it sells for."):format(name(recipe.out)))
   end
-  if #e.missing == 0 and e.amount > 0 then e.floor = e.cost / (e.amount * keep) end
+  if #e.missing > 0 then e.costToday = nil end
+  -- the lowest one can sell at without losing money, buying the reagents today
+  if e.costToday and e.amount > 0 then e.floor = e.costToday / (e.amount * keep) end
   if e.sale and #e.missing == 0 then
-    e.profit = e.sale - e.cost
-    e.now = e.budget - e.cost
+    e.profit = e.sale - e.cost              -- at market: usual reagent prices, usual sale price
+    e.now = e.budget - e.costToday          -- today: reagents at today's prices, sold at today's lowest
     if e.cost > 0 then e.margin = e.profit / e.cost end
   end
 
@@ -300,7 +325,7 @@ function R.Rows(guid, db, opts)
     if not opts.prof or opts.prof == profName then
       for id, recipe in pairs(prof.list or {}) do
         if recipe.out and (opts.knownOnly == false or recipe.learned) then
-          local e = R.Evaluate(recipe, db, opts.now)
+          local e = R.Evaluate(recipe, db, opts.now, opts.listings)
           e.id, e.name, e.prof, e.recipe = id, recipe.n or ("recipe " .. id), profName, recipe
           out[#out + 1] = e
         end

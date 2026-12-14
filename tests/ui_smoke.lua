@@ -600,6 +600,16 @@ if cp and cp.list then
   -- Craft tab recalculates: Refresh button, and by itself when prices change while it's open
   try("back to Craft", ns.UI.Select, "craft")
   check("there's a Refresh button", cp.refreshBtn ~= nil)
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  check("the Buy list prices reagents today and names the usual price when it differs", (function()
+    local head, usual = false, false
+    for _, r in ipairs(cp.detail.rows) do
+      local t = r.l:GetText() or ""
+      if t:find("today, each", 1, true) then head = true end
+      if t:find("usually", 1, true) then usual = true end
+    end
+    return head and usual
+  end)())
   check("the summary says how fresh the prices are", cp.summary:GetText():find("scanned", 1, true) ~= nil)
   local db = MidasDB.prices["6933|1|Alliance"]
   local savedM, savedH = db[20].m, db[20].h

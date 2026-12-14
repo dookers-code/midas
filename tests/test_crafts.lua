@@ -188,10 +188,14 @@ check("sort by name", rows[1].name == "Loser" and rows[4].name == "Snack")
 check("a character with nothing recorded has no rows", #R.Rows("nobody", db) == 0)
 
 -- Buying and selling guidance --------------------------------------------------------------------------------
--- potion: cost 130, product market 200, lowest 200 -> sell at 200, now = at market = 60
+-- potion at usual prices: reagents 130 (50 + 2x30 + 20), product 200 -> at market 190 - 130 = 60
+-- today: Peacebloom's lowest is 40 (usually 50), the others at their usual price -> reagents today 120
 e = R.Evaluate(potion, db)
-check("sell at the lowest listing when it's at market", e.sellAt == 200 and e.now == 60 and e.profit == 60)
-check("break-even floor = cost / (amount x 0.95)", math.abs(e.floor - 130 / 0.95) < 1e-9)
+check("reagents today use each one's lowest listing (40 + 60 + 20 = 120)", e.costToday == 120 and e.cost == 130)
+check("each part says what it costs today and from where", e.parts[1].today == 40 and e.parts[1].todayFrom == "lowest")
+check("sell at the lowest listing when it's at market; profit today uses today's reagents (190 - 120 = 70)",
+  e.sellAt == 200 and e.now == 70 and e.profit == 60)
+check("break-even floor = today's reagents / (amount x 0.95)", math.abs(e.floor - 120 / 0.95) < 1e-9)
 check("reagent budget = what the sale brings in", e.budget == 190)
 check("nothing unusual: no warnings, no flag", #e.warn == 0 and e.flag == nil)
 
@@ -199,8 +203,31 @@ check("nothing unusual: no warnings, no flag", #e.warn == 0 and e.flag == nil)
 db[118].m = 160
 e = R.Evaluate(potion, db)
 check("undercut market: sell at the lowest (160), not at market", e.sellAt == 160)
-check("profit now uses the realistic price (160 x 0.95 - 130 = 22)", math.abs(e.now - 22) < 1e-9 and e.profit == 60)
+check("profit today uses the realistic prices (160 x 0.95 - 120 = 32)", math.abs(e.now - 32) < 1e-9 and e.profit == 60)
 check("a lowest 20% under market isn't called dumping", e.flag == nil)
+db[118].m = 200
+
+-- a fresh listing ladder (Shopping's live search) prices today more truly than the single lowest listing:
+-- 2 Silverleaf from listings 25c x1 and 40c x5 = 65c, so 32.5c each, not the 30c "lowest" (and not usual)
+local ladders = { [765] = { t = clock - 600, l = { { p = 25, q = 1 }, { p = 40, q = 5 } } } }
+ns.Shop = { LadderCost = function(l, q)
+  local cost, left = 0, q
+  for _, x in ipairs(l) do local take = math.min(left, x.q); cost = cost + take * x.p; left = left - take end
+  if left > 0 then return nil end
+  return cost
+end }
+e = R.Evaluate(potion, db, clock, ladders)
+check("a fresh ladder prices today by walking up the listings", e.parts[2].today == 32.5 and e.parts[2].todayFrom == "ladder")
+check("and today's reagent total uses it (40 + 65 + 20 = 125)", e.costToday == 125)
+ladders[765].t = clock - 2 * 3600
+e = R.Evaluate(potion, db, clock, ladders)
+check("a ladder older than an hour is ignored", e.parts[2].today == 30 and e.parts[2].todayFrom == "lowest")
+ladders[765] = { t = clock, l = { { p = 25, q = 1 } } }
+e = R.Evaluate(potion, db, clock, ladders)
+check("a ladder too short for the amount needed falls back to the lowest", e.parts[2].todayFrom == "lowest")
+check("Rows passes the listings through", R.Rows("me", db, { listings = { [765] = { t = clock,
+  l = { { p = 1, q = 9 } } } } })[1] ~= nil)
+ns.Shop = nil
 
 -- dumped far below market and below break-even: both warnings, worst first
 db[118].m = 100
@@ -211,7 +238,7 @@ check("under break-even: 'selling now loses money' comes first in the detail", e
   and e.warn[1].text:find("Selling now loses money", 1, true) ~= nil)
 check("the list mark shows the dumping warning, not 'loses money'", e.flag == "warn")
 check("and profit now is negative", e.now < 0)
-db[118].m = 130    -- under the 136.8 break-even, but not dumped (over 60% of market)
+db[118].m = 125    -- under the 126.3 break-even (120 / 0.95), but not dumped (over 60% of market)
 e = R.Evaluate(potion, db)
 check("only 'loses money': explained in the detail, no mark in the list", e.warn[1].kind == "loses" and e.flag == nil)
 db[118].m = 200
