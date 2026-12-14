@@ -624,6 +624,28 @@ if cp and cp.list then
   check("Refresh recalculates", now1 and now1 > 0)
 end
 
+-- Post tab: posting something you craft shows what it cost to make, the break-even, and profit vs that cost.
+-- "Bad Idea" (recorded above) makes item 10 from 1x item 11 (usual 1500): break-even 1500 / 0.95 = 1579 each.
+if pp and pp.postBtn then
+  try("post tab again", ns.UI.Select, "post")
+  local brow
+  for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 10 then brow = row end end
+  if brow then try("select the crafted item", brow._scripts.OnClick, brow) end
+  pump(clock + 30)
+  check("Post shows that you craft it, with the cost and break-even",
+    pp.craftInfo:GetText():find("You craft this", 1, true) ~= nil and pp.craftInfo:GetText():find("break-even", 1, true) ~= nil)
+  pp.qtyBox:SetText("10"); pp.priceBox:SetText("5s")      -- 5s each: under the ~15.8s break-even
+  check("a price under the crafting cost gets a warning", pp.warn:GetText():find("Under what it costs you to craft", 1, true) ~= nil)
+  check("the cost block adds profit vs craft cost (negative here)", pp.calcL:GetText():find("Craft profit", 1, true) ~= nil
+    and pp.calcR:GetText():find("|cffff6666-", 1, true) ~= nil)
+  pp.priceBox:SetText("20s")
+  check("over break-even: no craft warning, and a green profit", not pp.warn:GetText():find("Under what it costs", 1, true)
+    and pp.calcR:GetText():find("|cff55ff55", 1, true) ~= nil)
+  MidasDB.recipes = nil
+  try("select it again", brow._scripts.OnClick, brow)
+  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not pp.calcL:GetText():find("Craft profit", 1, true))
+end
+
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
 local step = ns.UI.TabStep(780, #ns.UI.order)
 check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)

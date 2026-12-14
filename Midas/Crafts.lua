@@ -352,6 +352,31 @@ function R.Sort(rows, by, desc)
   return rows
 end
 
+-- The recipe this character uses to make `itemID`, evaluated, for the Post tab: nil if they don't craft it.
+-- A known recipe wins over an unknown one; between two, the one that's cheapest per item today.
+-- Adds eachToday / eachUsual = what one item costs to make (reagent cost / amount made).
+function R.ForProduct(guid, itemID, db, listings, now)
+  local char = MidasDB.recipes and guid and MidasDB.recipes[guid]
+  if not char or not itemID then return nil end
+  local best
+  for profName, prof in pairs(char.profs or {}) do
+    for id, recipe in pairs(prof.list or {}) do
+      if recipe.out == itemID then
+        local e = R.Evaluate(recipe, db, now, listings)
+        e.id, e.name, e.prof, e.recipe = id, recipe.n or ("recipe " .. id), profName, recipe
+        if e.costToday and e.amount and e.amount > 0 then e.eachToday = e.costToday / e.amount end
+        if #e.missing == 0 and e.amount and e.amount > 0 then e.eachUsual = e.cost / e.amount end
+        local better = not best
+          or (recipe.learned and not best.recipe.learned)
+          or ((recipe.learned and true) == (best.recipe.learned and true)
+              and (e.eachToday or math.huge) < (best.eachToday or math.huge))
+        if better then best = e end
+      end
+    end
+  end
+  return best
+end
+
 -- A shopping list for `crafts` crafts of one evaluated recipe, for the Shopping tab:
 --   { title = "3x Flask", crafts = 3, ids = { reagent ids in recipe order },
 --     items = { [id] = { need, max, limit, bought = 0 } } }

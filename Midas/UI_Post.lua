@@ -47,6 +47,12 @@ local function facts()
   elseif info and info.rec and (info.rec.q or 0) > 0 then
     f.lowest, f.live, f.age = info.rec.m, false, info.rec.t
   end
+  -- do you craft this? then what one costs to make, and the price you can't go under (Crafts.R.ForProduct)
+  if ns.Crafts and ns.Crafts.ForProduct and UnitGUID then
+    local key = ahKey()
+    f.craft = ns.Crafts.ForProduct(UnitGUID("player"), st.id, key and MidasDB.prices and MidasDB.prices[key],
+      key and MidasDB.listings and MidasDB.listings[key])
+  end
   return f
 end
 
@@ -69,10 +75,16 @@ end
 
 local function currentWarnings(f, dep)
   if not panel.sel or not panel.price then return {} end
-  return P.Warnings({
+  local w = P.Warnings({
     unit = panel.price, qty = panel.qty or 1, vendor = f.vendor, mv = f.mv, lowest = f.lowest,
     cut = P.AHCut(ahKey()), deposit = dep, lowPct = ns.S("postLowPct"),
   })
+  local c = f.craft
+  if c and c.floor and panel.price < c.floor - 0.5 then
+    table.insert(w, 1, ("Under what it costs you to craft: you need at least %s each to break even after the "
+      .. "AH cut, so every sale at this price loses money."):format(ns.Money(c.floor)))
+  end
+  return w
 end
 
 ---------------------------------------------------------------------------
@@ -91,6 +103,7 @@ local function refreshForm()
   if not st then
     panel.title:SetText("Select an item from your bags")
     panel.info:SetText("")
+    panel.craftInfo:SetText("")
     panel.calcL:SetText(""); panel.calcR:SetText(""); panel.calcNote:SetText("")
     panel.warn:SetText("")
     panel.postBtn:SetEnabled(false)
@@ -110,6 +123,17 @@ local function refreshForm()
     parts[#parts + 1] = "|cff999999No competing listings known|r"
   end
   panel.info:SetText(table.concat(parts, "   "))
+  local c = f.craft
+  if c and c.eachToday then
+    local usual = (c.eachUsual and math.abs(c.eachUsual - c.eachToday) >= 1)
+      and ("  |cff999999(usually %s)|r"):format(ns.Money(c.eachUsual)) or ""
+    panel.craftInfo:SetText(("|cff88ccffYou craft this|r (%s%s): %s each to make today%s   |cffffd100break-even %s|r"):format(
+      c.prof, c.recipe.learned and "" or ", recipe not known", ns.Money(c.eachToday), usual, ns.Money(c.floor)))
+  elseif c then
+    panel.craftInfo:SetText(("|cff88ccffYou craft this|r (%s): |cff999999some reagents have no price yet|r"):format(c.prof))
+  else
+    panel.craftInfo:SetText("")
+  end
 
   -- competition list
   local ls = liveListings(st.id)
@@ -127,6 +151,11 @@ local function refreshForm()
     labels[1], values[1] = "Total if all sell", ns.Money(total)
     labels[2], values[2] = "Deposit", dep and ns.Money(dep) or "|cff999999?|r"
     labels[3], values[3] = ("After %d%% cut"):format(cutPct), ns.Money(math.max(0, net))
+    if f.craft and f.craft.eachToday then   -- what's left once the cost of crafting them is taken off
+      local profit = net - panel.qty * f.craft.eachToday
+      labels[4] = "Craft profit"   -- short: the label column is 110 px
+      values[4] = profit >= 0 and ("|cff55ff55" .. ns.Money(profit) .. "|r") or ("|cffff6666-|r" .. ns.Money(-profit))
+    end
     if panel.kind == "item" then note = "Single item: buyout only (bid = buyout, no bidding)" end
   elseif not panel.price then
     note = "Enter a price, e.g. 12g 5s or 750c"
@@ -308,6 +337,10 @@ UI.RegisterPanel("post", "Post", function(f)
   panel.info = UI.Text(f, "", "GameFontHighlightSmall")
   panel.info:SetPoint("TOPLEFT", 258, -38)
   panel.info:SetWidth(470)
+  panel.craftInfo = UI.Text(f, "", "GameFontHighlightSmall")   -- shown when you craft the selected item
+  panel.craftInfo:SetPoint("TOPLEFT", 258, -51)
+  panel.craftInfo:SetWidth(470)
+  panel.craftInfo:SetWordWrap(false)
 
   -- middle column: the competition
   UI.Text(f, "Cheapest listings now", "GameFontNormal"):SetPoint("TOPLEFT", 258, -64)
@@ -401,11 +434,11 @@ UI.RegisterPanel("post", "Post", function(f)
   panel.calcR:SetSpacing(6)
   panel.calcR:SetWordWrap(false)
   panel.calcNote = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.calcNote:SetPoint("TOPLEFT", fx, -256)
+  panel.calcNote:SetPoint("TOPLEFT", fx, -280)   -- under the 4th cost line (Craft profit)
   panel.calcNote:SetWidth(240)
   panel.calcNote:SetTextColor(0.6, 0.6, 0.6)
   panel.warn = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.warn:SetPoint("TOPLEFT", 258, -296)
+  panel.warn:SetPoint("TOPLEFT", 258, -304)
   panel.warn:SetWidth(470)
   panel.warn:SetSpacing(4)
 

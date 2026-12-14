@@ -321,6 +321,23 @@ e = R.Evaluate(unpriced, db)
 check("a reagent only a vendor sells is no longer unpriced", #e.missing == 0 and e.parts[2].each == 7 and e.profit ~= nil)
 MidasDB.vendor = nil
 
+-- the Post tab asks: do I craft this item, and what did one cost to make?
+local savedRecipes = MidasDB.recipes
+MidasDB.recipes = { me = { name = "Goldie", profs = { Alchemy = { list = {
+  [1] = potion,                                                                           -- makes 118, known
+  [2] = { n = "Unknown way", out = 118, r = { { id = 3371, q = 1 } } },                   -- cheaper, not known
+  [3] = { n = "Batch", out = 1000, qmin = 2, qmax = 4, learned = true, r = { { id = 3371, q = 3 } } },
+} } } } }
+local fp = R.ForProduct("me", 118, db, nil, clock)
+check("finds the recipe that makes the item, preferring a known one", fp and fp.name == "Minor Healing Potion")
+check("cost per item today and usually", fp.eachToday == 120 and fp.eachUsual == 130)
+check("break-even per item comes along", math.abs(fp.floor - 120 / 0.95) < 1e-9)
+local batch = R.ForProduct("me", 1000, db, nil, clock)
+check("several made per craft: cost per item divides by the average made (3 x 20 / 3 = 20)", batch.eachToday == 20)
+check("an item this character doesn't craft: nil", R.ForProduct("me", 2447, db) == nil)
+check("another character: nil", R.ForProduct("nobody", 118, db) == nil)
+MidasDB.recipes = savedRecipes
+
 -- sorting by profit now
 rows = R.Sort(R.Rows("me", db), "now", true)
 check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")
