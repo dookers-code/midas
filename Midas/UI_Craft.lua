@@ -64,6 +64,9 @@ local function showDetail(e)
       p.each and ns.Money(p.each) or "|cffff6666no price|r" }
   end
   lines[#lines + 1] = { "|cffaaaaaaAll reagents|r", #e.missing > 0 and "|cff999999?|r" or ns.Money(e.cost) }
+  if e.budget then   -- spend more than this on one craft's reagents and it loses money at today's sale price
+    lines[#lines + 1] = { "|cffaaaaaaBreak-even (most to spend)|r", ns.Money(e.budget) }
+  end
   lines[#lines + 1] = { "" }
 
   local per = (e.amount and e.amount ~= 1) and (" |cff999999(%g per craft)|r"):format(e.amount) or ""

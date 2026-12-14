@@ -265,6 +265,18 @@ check("nonsense crafts count means 1", R.ShoppingPlan(e, "abc").crafts == 1 and 
 local np = R.ShoppingPlan({ name = "Y", parts = { { id = 9, q = 1 } } }, 1)
 check("a reagent without a price has no max", np.items[9].max == nil)
 
+-- break-even per reagent: budget 190 (sold at 200, minus 5%), reagents cost 130 at their usual prices
+--   Peacebloom x1 (usually 50): 190 - (130 - 50) = 110      Silverleaf x2 (usually 30): (190 - (130 - 60)) / 2 = 60
+check("break-even for a reagent needed once", plan.items[2447].limit == 110)
+check("break-even per item for a reagent needed twice", plan.items[765].limit == 60)
+check("break-even doesn't change with the number of crafts", R.ShoppingPlan(e, 1).items[2447].limit == 110)
+local losing = R.ShoppingPlan({ name = "L", parts = { { id = 1, q = 1, each = 100 } }, cost = 100, budget = 40, missing = {} }, 1)
+check("a recipe that loses money even at usual prices: break-even below the usual price", losing.items[1].limit == 40)
+local hopeless = R.ShoppingPlan({ name = "H", parts = { { id = 1, q = 1, each = 100 }, { id = 2, q = 1, each = 100 } },
+  cost = 200, budget = 50, missing = {} }, 1)
+check("break-even never goes below zero", hopeless.items[1].limit == 0)
+check("no sale price: no break-even", np.items[9].limit == nil)
+
 -- sorting by profit now
 rows = R.Sort(R.Rows("me", db), "now", true)
 check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")

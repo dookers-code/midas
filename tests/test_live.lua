@@ -26,6 +26,7 @@ _G.CreateFrame = function()
   return f
 end
 _G.UnitGUID = function() return nil end
+_G.date = os.date
 _G.MidasDB = { names = { [1] = "Peacebloom", [2] = "Silverleaf", [4] = "Mageroyal" } }
 _G.Enum = { AuctionHouseSortOrder = { Price = 0 }, AuctionHouseFilter = { ExactMatch = 5 } }
 
@@ -122,6 +123,48 @@ L.Cancel("test")
 check("cancel: inactive and stale timers ignored", not L.IsActive())
 pump(clock + 60)
 check("cancel: no further queries after cancel", #sentQueries <= 1)
+
+-- failures are logged, handed to the caller, and retried once with opts.retry
+check("failures are logged with the item and the reason", MidasDB.liveLog and
+  MidasDB.liveLog[#MidasDB.liveLog]:find("item 4", 1, true) and MidasDB.liveLog[#MidasDB.liveLog]:find("no answer within", 1, true))
+
+local flaky = { [2] = 1 }       -- item 2 ignores its first search, then answers
+commodityListings[2] = { { unitPrice = 900, quantity = 7, ownerName = "Dan" } }
+local origSend = C_AuctionHouse.SendSearchQuery
+C_AuctionHouse.SendSearchQuery = function(key)
+  if flaky[key.itemID] and flaky[key.itemID] > 0 then
+    flaky[key.itemID] = flaky[key.itemID] - 1
+    sentQueries[#sentQueries + 1] = "search:" .. key.itemID
+    return
+  end
+  return origSend(key)
+end
+sentQueries, printed = {}, {}
+local done
+local ids = { 2, 4 }
+L.Start(ids, "full", { quiet = true, retry = true, onDone = function(s) done = s end })
+pump(clock + 120)
+check("retry: a flaky item answers the second time", MidasDB.listings.ah1[2] and MidasDB.listings.ah1[2].l[1].p == 900)
+check("retry: each failed item was asked exactly twice", table.concat(sentQueries, ",") == "search:2,search:4,search:2,search:4")
+check("retry: only the item that failed twice counts as failed", done and done.failed == 1 and done.updated == 1)
+check("retry: the caller is told which item failed", done and #done.failedIds == 1 and done.failedIds[1] == 4)
+check("retry: the caller's list is not changed", #ids == 2)
+
+flaky[2] = 1
+sentQueries = {}
+L.Start({ 2 }, "full", { quiet = true, onDone = function(s) done = s end })
+pump(clock + 60)
+check("without opts.retry nothing is asked twice", #sentQueries == 1 and done.failed == 1)
+C_AuctionHouse.SendSearchQuery = origSend
+
+-- a throttle that never clears: the item fails after the wait, with that reason in the log
+local ready = C_AuctionHouse.IsThrottledMessageSystemReady
+C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end
+L.Start({ 1 }, "full", { quiet = true, onDone = function(s) done = s end })
+pump(clock + 120)
+check("throttled too long: failed, and the log says so", done.failed == 1 and
+  MidasDB.liveLog[#MidasDB.liveLog]:find("throttle stayed busy", 1, true) ~= nil)
+C_AuctionHouse.IsThrottledMessageSystemReady = ready
 
 -- busy / guards
 L.Start({ 1 }, "fast")

@@ -514,16 +514,40 @@ if cp and cp.list then
   check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff55ff55", 1, true) ~= nil)
   try("click Peacebloom", r10._scripts.OnClick, r10)
   check("the quantity box is filled with what's needed", sp.qtyBox:GetText() == "10")
-  check("the header says the need and the max", sp.sel:GetText():find("need 10 more, pay at most", 1, true) ~= nil)
-  check("the buy line says what 10 cost now", sp.buyText:GetText():find("10 now costs", 1, true) ~= nil
-    and not sp.buyText:GetText():find("Over your max", 1, true))
+  check("the header says the need, the usual price and the break-even", sp.sel:GetText():find("need 10 more, usually", 1, true) ~= nil
+    and sp.sel:GetText():find("profitable up to", 1, true) ~= nil)
+  check("the buy line says what 10 cost now, with no warning at a good price", sp.buyText:GetText():find("10 now costs", 1, true) ~= nil
+    and not sp.buyText:GetText():find("Pricier", 1, true) and not sp.buyText:GetText():find("loses money", 1, true))
 
-  -- a reagent whose listings are over the max gets a clear warning before anything is bought
-  sp.plan.items[11].max = 1000
+  -- item 11 lists at 1500: over a usual price of 1000 but under break-even = yellow, still worth buying
+  local it11 = sp.plan.items[11]
+  local usual, limit = it11.max, it11.limit
+  it11.max = 1000
   local r11 = itemRow(11)
   try("click item 11", r11._scripts.OnClick, r11)
-  check("over the max: the buy line warns", sp.buyText:GetText():find("Over your max", 1, true) ~= nil)
-  sp.plan.items[11].max = 1500
+  check("pricier than usual but still profitable: a yellow note, not a stop",
+    sp.buyText:GetText():find("Pricier than usual", 1, true) ~= nil and sp.buyText:GetText():find("|cffffd100", 1, true) ~= nil)
+  -- ...and over break-even = red, the craft would lose money
+  it11.limit = 1200
+  try("click item 11 again", r11._scripts.OnClick, r11)
+  check("over break-even: a red warning that the craft loses money", sp.buyText:GetText():find("loses money", 1, true) ~= nil)
+  it11.max, it11.limit = usual, limit
+
+  -- the Craft tab shows the break-even budget too
+  check("Craft detail shows the break-even budget", (function()
+    for _, r in ipairs(cp.detail.rows) do if (r.l:GetText() or ""):find("Break-even", 1, true) then return true end end
+  end)())
+
+  -- a reagent the server didn't answer for (twice): says "no answer", not "no listings"
+  sp.failed = { [11] = true }
+  sp.selItem = 11
+  local savedL = MidasDB.listings["6933|1|Alliance"][11]
+  MidasDB.listings["6933|1|Alliance"][11] = nil
+  try("refresh with a failed item", r11._scripts.OnClick, r11)
+  check("a failed item's row says no answer", r11.info:GetText():find("no answer", 1, true) ~= nil)
+  check("and the empty list explains it", sp.noListings:GetText():find("didn't answer", 1, true) ~= nil)
+  MidasDB.listings["6933|1|Alliance"][11] = savedL
+  sp.failed, sp.selItem = {}, nil
 
   -- buy the 10 Peacebloom through the usual Buy -> Confirm; it counts against the list
   try("click Peacebloom again", r10._scripts.OnClick, r10)

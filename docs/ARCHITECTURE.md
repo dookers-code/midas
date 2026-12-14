@@ -23,7 +23,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Probe.lua` | `/midas probe` (which API functions/enums exist, deposits per duration), `/midas ahframe` (AH frame dump) |
 | `Prices.lua` | Per-AH price database: `UpdatePrices`, `MarketValue`, `Trend`, `LookupItem`, listings store, money/age/number formatting, one-time key migration |
 | `Scanner.lua` | AH identity/context, **full scan** (`ReplicateItems`), **quick scan** (browse), scan snapshots, progress hooks |
-| `LiveSearch.lua` | Runner that searches a list of items live, one throttled query each (modes `fast` browse / `full` per-item listings) |
+| `LiveSearch.lua` | Runner that searches a list of items live, one throttled query each (modes `fast` browse / `full` per-item listings); `opts.retry` retries failed items once, `onDone` gets `failedIds`, reasons go to `MidasDB.liveLog` |
 | `Shop.lua` | Purchase state machine (quote → confirm → buy), price guard, game-error capture |
 | `Post.lua` | Posting helpers (money parsing, suggested price, warnings, duration detection, item kind, sellable check) and the post state machine |
 | `Tooltip.lua` | Item tooltip lines (AH price, lowest, trend, Shift total) and the Shift refresh |
@@ -145,7 +145,7 @@ Resolve a group/filter → live search every item → show all listings sorted b
 we saw would cost (`Shop.LadderCost`) and requires Shift on Confirm if it is more than the setting % above.
 
 **Shopping list from the Craft tab:** `ns.ShopForPlan(plan)` takes a list from `Crafts.R.ShoppingPlan(evaluated recipe,
-crafts)` = `{ title, crafts, ids, items = { [id] = { need, max, bought } } }`. While `panel.plan` is set and no group or
+crafts)` = `{ title, crafts, ids, items = { [id] = { need, max, limit, bought } } }` (`max` = usual price, `limit` = break-even). While `panel.plan` is set and no group or
 filter is chosen, `resolveIds` returns its reagents. It only colours prices against `max`, pre-fills the quantity box
 with what's still needed, prices that quantity with `LadderCost`, and adds a note at Confirm when the quote is over
 `max`; a `done` purchase adds to `bought` once (`st.countedForPlan`). The Buy/Confirm click handlers are untouched.

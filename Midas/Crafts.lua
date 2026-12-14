@@ -319,11 +319,16 @@ end
 
 -- A shopping list for `crafts` crafts of one evaluated recipe, for the Shopping tab:
 --   { title = "3x Flask", crafts = 3, ids = { reagent ids in recipe order },
---     items = { [id] = { need = how many in total, max = the most to pay for one (its market value), bought = 0 } } }
--- A reagent used in two slots is merged into one line. `max` is nil for a reagent without a price.
+--     items = { [id] = { need, max, limit, bought = 0 } } }
+--   need  = how many in total
+--   max   = the usual price (market value): at or under it is a good buy
+--   limit = break-even: the most one can cost, with the other reagents at their usual price, before the craft
+--           stops making money at today's sale price. Over max but under limit = pricier than usual, still worth it.
+-- A reagent used in two slots is merged into one line. max/limit are nil when a price is missing.
 function R.ShoppingPlan(e, crafts)
   crafts = math.max(1, math.floor(tonumber(crafts) or 1))
   local plan = { title = ("%dx %s"):format(crafts, e.name or "recipe"), crafts = crafts, recipe = e.id, ids = {}, items = {} }
+  local perCraft = {}
   for _, p in ipairs(e.parts or {}) do
     local it = plan.items[p.id]
     if not it then
@@ -332,6 +337,15 @@ function R.ShoppingPlan(e, crafts)
       plan.ids[#plan.ids + 1] = p.id
     end
     it.need = it.need + p.q * crafts
+    perCraft[p.id] = (perCraft[p.id] or 0) + p.q
+  end
+  if e.budget and e.cost and #(e.missing or {}) == 0 then
+    for id, it in pairs(plan.items) do
+      local q = perCraft[id]
+      if it.max and q > 0 then
+        it.limit = math.max(0, (e.budget - (e.cost - it.max * q)) / q)
+      end
+    end
   end
   return plan
 end

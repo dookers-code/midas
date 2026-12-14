@@ -33,10 +33,36 @@ local function prefillQty(id)
   if it and panel.qtyBox and stillNeeded(it) > 0 then panel.qtyBox:SetText(tostring(stillNeeded(it))) end
 end
 
--- A price coloured against the list's max: green at or under it, orange-red over it.
+-- How a price compares with the list: "good" (at or under the usual price, and still profitable),
+-- "pricey" (over the usual price but the craft still makes money), "loses" (over break-even), or nil.
+local function judge(price, it)
+  if not it or not (it.max or it.limit) then return nil end
+  local ok = it.max or it.limit
+  if it.limit then ok = math.min(ok, it.limit) end
+  if price <= ok + 0.5 then return "good" end
+  if it.limit and price <= it.limit + 0.5 then return "pricey" end
+  return "loses"
+end
+local JUDGE_COLOR = { good = "|cff55ff55", pricey = "|cffffd100", loses = "|cffff5544" }
+
+-- One line of advice for paying `each` per item, or "" when it's a good price.
+local function priceAdvice(each, it)
+  local j = judge(each, it)
+  if j == "pricey" then
+    return ("\n|cffffd100Pricier than usual (usually %s), but the craft still makes money up to %s each.|r"):format(
+      ns.Money(it.max), ns.Money(it.limit))
+  elseif j == "loses" then
+    return ("\n|cffff5544Over %s each the craft loses money at today's sale price: buy fewer, or wait.|r"):format(
+      ns.Money(it.limit or it.max))
+  end
+  return ""
+end
+
+-- A price coloured by judge(): green good, yellow pricier than usual but still worth it, red loses money.
 local function vsMax(price, it)
-  if not (it and it.max) then return ns.Money(price) end
-  return (price <= it.max + 0.5 and "|cff55ff55" or "|cffff7744") .. ns.Money(price) .. "|r"
+  local j = judge(price, it)
+  if not j then return ns.Money(price) end
+  return JUDGE_COLOR[j] .. ns.Money(price) .. "|r"
 end
 
 -- Listings fetched since the current search started (older persisted ones are not shown as if they were live).
@@ -107,6 +133,10 @@ local function refreshLists(keepOffset)
   panel.ilist:SetData(panel.items, true)
   panel.empty:SetShown(#panel.ids == 0)
   panel.noListings:SetShown(#panel.ids > 0 and #panel.listings == 0 and not ns.Live.IsActive())
+  -- "no listings" is only true if the server answered; a search that got no answer says so instead
+  local noAnswer = panel.selItem and panel.failed and panel.failed[panel.selItem]
+  panel.noListings:SetText(noAnswer and "The server didn't answer for this item (it was busy). Press Search again."
+    or "No listings found for these items.")
 end
 
 local function setSort(k)
@@ -143,7 +173,8 @@ local function refreshBuy()
     local l = panel.selListing
     local need = ""
     if it then
-      need = ("  |cffaaaaaaneed %d more, pay at most %s|r"):format(stillNeeded(it), it.max and ns.Money(it.max) or "?")
+      need = ("  |cffaaaaaaneed %d more, usually %s%s|r"):format(stillNeeded(it), it.max and ns.Money(it.max) or "?",
+        it.limit and (", profitable up to " .. ns.Money(it.limit)) or "")
     end
     if l then
       panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s%s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?"), need))
@@ -201,9 +232,8 @@ local function refreshBuy()
       head = head .. "\n|cffff9900" .. st.notice .. "|r"
     end
     local pit = planItem(st.id)
-    if pit and pit.max and st.total and st.qty and st.qty > 0 and st.total / st.qty > pit.max + 0.5 then
-      head = head .. ("\n|cffff7744That's %s each, over your max of %s for this recipe.|r"):format(
-        ns.Money(st.total / st.qty), ns.Money(pit.max))
+    if pit and st.total and st.qty and st.qty > 0 then
+      head = head .. priceAdvice(st.total / st.qty, pit)   -- the quote, judged against this recipe's prices
     end
     panel.buyText:SetText(head)
     panel.confirmBtn:SetText(st.warn and "Confirm (hold Shift)" or "Confirm purchase")
@@ -227,9 +257,8 @@ local function refreshBuy()
     local cost = qty and qty >= 1 and ns.Shop.LadderCost(ls.l, math.floor(qty))
     if cost then
       local each = cost / math.floor(qty)
-      local over = it.max and each > it.max + 0.5
       panel.buyText:SetText(("%d now costs %s (%s each)%s"):format(math.floor(qty), ns.Money(cost), vsMax(each, it),
-        over and ("\n|cffff7744Over your max of %s each: buy fewer, or wait for cheaper listings.|r"):format(ns.Money(it.max)) or ""))
+        priceAdvice(each, it)))
     else
       panel.buyText:SetText("")
     end
@@ -298,10 +327,17 @@ local function doSearch()
   panel.startedAt = time()
   ns.Shop.Reset()
   refreshLists()
-  ns.Live.Start(ids, "full", { quiet = true, onDone = function(stats, cancelled)
+  panel.failed = {}
+  ns.Live.Start(ids, "full", { quiet = true, retry = true, onDone = function(stats, cancelled)
+    local names = {}
+    for _, id in ipairs(stats.failedIds or {}) do
+      panel.failed[id] = true
+      names[#names + 1] = ns.ItemName(id) or ("item " .. id)
+    end
     setStatus(cancelled and "Search cancelled." or
       ("Done: %d items with listings, %d sold out%s."):format(stats.updated, stats.soldOut,
-        stats.failed > 0 and (", " .. stats.failed .. " failed (try Search again)") or ""))
+        #names > 0 and ("; |cffff7744no answer for %s (the server was busy): press Search again|r"):format(
+          table.concat(names, ", ")) or ""))
     refreshLists(true)
     updateControls()
   end })
@@ -409,6 +445,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
         row.name:SetText((d.searched and d.count == 0 and "|cff777777" or "") .. prefix .. (d.name or ("item:" .. d.id)))
         if d.count > 0 then row.info:SetText(vsMax(d.lowest, it))
         elseif d.searched then row.info:SetText("|cff777777sold out|r")
+        elseif panel.failed and panel.failed[d.id] then row.info:SetText("|cffff7744no answer|r")
         else row.info:SetText("|cff777777-|r") end
       end
     end,
