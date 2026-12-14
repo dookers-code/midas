@@ -56,6 +56,7 @@ yet seen working in the client. **Idea** = not built.
 | Opening a profession window records its recipes in `MidasDB.recipes[guid].profs[name]`: output item and amount, basic reagents with amounts, known or not, skill | Verified (2026-12-14: 5 professions, 367 recipes) | Field names confirmed by the probe (see CLIENT-NOTES "Professions"). Optional/finishing reagents would be skipped (counted in `skipped`); none exist in these professions |
 | Linked or guild professions are never recorded as yours; an empty list (window still loading) overwrites nothing | Simulated | |
 | Raw answers for 3 recipes per profession in `MidasDB.probe.craft[name]`, log in `craftLog`, `/midas craft` | Verified | |
+| **Craft tab**: every recipe this character knows (or all, untick "Known only"), filtered by profession: cost (reagents at market value), sells for (product at market value x amount made, minus the 5% AH cut), profit, margin, how many are listed; sortable headers; hover for the reagent breakdown | Simulated | Prices come from the open AH, otherwise the last one used. Market value, or the lowest price for items without history. Vendor prices for reagents are step 2 (not built), so AH prices are used for vials etc. Recipes that make no item are left out. Profit math is the same as `Crafts.R.Evaluate` (tested) |
 
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
@@ -83,7 +84,7 @@ Roughly in the order they would be most useful. None of these are built.
    module is built (step 6a, not yet seen in game); the app's character pages are next (step 6b).
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
 5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);
-   (2) record vendor prices while a merchant is open, for reagents the AH rarely has; (3) a Craft tab: cost from
+   (2) record vendor prices while a merchant is open, for reagents the AH rarely has; (3) a Craft tab (built, not yet seen in game): cost from
    reagent prices, sale value after the 5% AH cut, profit per craft, sortable; (4) a crafting page in the desktop
    app across all characters. Later: a crafting queue.
 6. **Mailing**: send items to alts by group, with the mailbox open.

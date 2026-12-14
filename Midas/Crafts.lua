@@ -135,6 +135,7 @@ function R.Record(now)
   local learned = 0
   for _, rec in pairs(prof.list) do if rec.learned then learned = learned + 1 end end
   R.Log(("%s: %d recipes (%d known), skill %s/%s"):format(name, prof.n, learned, tostring(prof.skill), tostring(prof.max)))
+  if ns.OnCraftsChanged then pcall(ns.OnCraftsChanged) end   -- the Craft tab refreshes if it's open
   return prof, name
 end
 
@@ -160,6 +161,88 @@ f:SetScript("OnEvent", function(_, ev, ...)
   local h = handlers[ev]
   if h then h(...) end
 end)
+
+-- Profit (crafting step 3) ---------------------------------------------------------------------------------
+R.AH_CUT = 0.05     -- the auction house keeps 5% of the sale price
+
+-- The price database to use: the open AH's, otherwise the one used last. Returns key, db.
+function R.PriceDB()
+  local key = (ns.IsAHOpen and ns.IsAHOpen() and ns.CurrentAHKey and ns.CurrentAHKey()) or MidasDB.activeAH
+  return key, key and MidasDB.prices and MidasDB.prices[key]
+end
+
+-- What one item is worth: its market value, or its lowest price when there's no history yet. nil if unknown.
+function R.ItemValue(db, id)
+  local rec = db and id and db[id]
+  if not rec then return nil end
+  local v = ns.MarketValue(rec.h)
+  if not v or v <= 0 then v = rec.m end
+  if not v or v <= 0 then return nil end
+  return v, rec
+end
+
+-- Cost, sale value and profit of crafting one recipe once.
+--   cost    = every reagent at its value x the amount needed
+--   sale    = the product's value x how many one craft makes (average of min and max), minus the AH cut
+--   profit  = sale - cost, margin = profit / cost; both nil when a price is missing
+--   parts   = { { id, q, each } } for the tooltip; missing = reagent ids without a price
+function R.Evaluate(recipe, db)
+  local e = { cost = 0, parts = {}, missing = {} }
+  for _, r in ipairs(recipe.r or {}) do
+    local each = R.ItemValue(db, r.id)
+    e.parts[#e.parts + 1] = { id = r.id, q = r.q, each = each }
+    if each then e.cost = e.cost + each * r.q else e.missing[#e.missing + 1] = r.id end
+  end
+  local value, rec = R.ItemValue(db, recipe.out)
+  if value then
+    e.amount = ((recipe.qmin or 1) + (recipe.qmax or recipe.qmin or 1)) / 2
+    e.sale = value * e.amount * (1 - R.AH_CUT)
+    e.listed, e.seen = rec.q, rec.t
+  end
+  if e.sale and #e.missing == 0 then
+    e.profit = e.sale - e.cost
+    if e.cost > 0 then e.margin = e.profit / e.cost end
+  end
+  return e
+end
+
+-- One row per recipe of a character, priced. opts: knownOnly (default true), prof (a profession name, or nil
+-- for all). Recipes that make no item (enchants and the like) are left out: there's nothing to sell.
+function R.Rows(guid, db, opts)
+  opts = opts or {}
+  local char = MidasDB.recipes and MidasDB.recipes[guid]
+  local out = {}
+  if not char then return out end
+  for profName, prof in pairs(char.profs or {}) do
+    if not opts.prof or opts.prof == profName then
+      for id, recipe in pairs(prof.list or {}) do
+        if recipe.out and (opts.knownOnly == false or recipe.learned) then
+          local e = R.Evaluate(recipe, db)
+          e.id, e.name, e.prof, e.recipe = id, recipe.n or ("recipe " .. id), profName, recipe
+          out[#out + 1] = e
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Sort rows by "profit", "margin", "cost", "sale" or "name". Rows without that number always go last.
+function R.Sort(rows, by, desc)
+  table.sort(rows, function(a, b)
+    if by == "name" then
+      if a.name ~= b.name then if desc then return a.name > b.name end return a.name < b.name end
+      return a.id < b.id
+    end
+    local x, y = a[by], b[by]
+    if x == nil and y == nil then return a.name < b.name end
+    if x == nil then return false end
+    if y == nil then return true end
+    if x ~= y then if desc then return x > y end return x < y end
+    return a.name < b.name
+  end)
+  return rows
+end
 
 -- `/midas craft`: what has been recorded, per character and profession.
 function R.Lines()

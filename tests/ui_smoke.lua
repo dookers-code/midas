@@ -445,6 +445,41 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("the reason stays put afterwards", pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
 end
 
+-- Craft tab: recipes recorded for this character, priced from the active AH (items 10, 11, 20 above)
+MidasDB.recipes = { ["Player-6933-0ABC"] = { name = "Goldie", profs = {
+  Alchemy = { list = {
+    [1] = { n = "Flask", out = 20, qmin = 1, qmax = 1, learned = true, r = { { id = 10, q = 5 }, { id = 11, q = 2 } } },
+    [2] = { n = "Bad Idea", out = 10, qmin = 1, qmax = 1, learned = true, r = { { id = 11, q = 1 } } },
+    [3] = { n = "Mystery", out = 10, learned = true, r = { { id = 999, q = 1 } } },
+    [4] = { n = "Not Known", out = 20, r = { { id = 10, q = 1 } } },
+  } },
+  Cooking = { list = { [9] = { n = "Snack", out = 11, learned = true, r = { { id = 10, q = 1 } } } } },
+} } }
+local cp = ns.CraftPanel
+try("craft tab open", ns.UI.Select, "craft")
+check("craft panel built", cp and cp.list and cp.summary)
+if cp and cp.list then
+  local order = {}
+  for i, d in ipairs(cp.data) do order[i] = d.name end
+  check("known recipes, best profit first, unpriced last", table.concat(order, ",") == "Flask,Snack,Bad Idea,Mystery")
+  check("summary counts profitable and unpriced", cp.summary:GetText():find("4 recipes, 2 profitable, 1 unpriced", 1, true) ~= nil)
+  local row = cp.list.rows[1]
+  check("first row shows its name and a green profit", row.cells.name:GetText() == "Flask" and row.cells.profit:GetText():find("|cff55ff55", 1, true))
+  try("hover a recipe", row._scripts.OnEnter, row)
+  try("hover the unpriced recipe", cp.list.rows[4]._scripts.OnEnter, cp.list.rows[4])
+  try("open the profession menu", cp.profBtn._scripts.OnClick, cp.profBtn)
+  cp.prof = "Cooking"; try("refresh after picking Cooking", ns.UI.Select, "craft")
+  check("profession filter", #cp.data == 1 and cp.data[1].name == "Snack")
+  cp.prof = nil
+  local nameHead = cp.heads[1]
+  check("headers are sortable", nameHead and nameHead.key == "name")
+  try("a profession window recorded something: the open tab refreshes", ns.OnCraftsChanged)
+end
+-- the tab row must fit the 780 px window (8 tabs at 100 px would not)
+local step = ns.UI.TabStep(780, #ns.UI.order)
+check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)
+check("up to 7 tabs keep their full width", ns.UI.TabStep(780, 7) == 100)
+
 if #errors == 0 then
   io.write(("smoke test OK: %d files loaded, %d tabs built\n"):format(#order, #ns.UI.order))
 else

@@ -32,7 +32,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
 | `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
-| `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Settings.lua` | One tab each |
+| `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Craft.lua` `UI_Settings.lua` | One tab each (tab width shrinks to fit when there are more than 7: `UI.TabStep`) |
 | `UI_AHTab.lua` | The "Midas" button on the auction house frame; docks the main window over the AH |
 
 ## Saved data (`MidasDB`)

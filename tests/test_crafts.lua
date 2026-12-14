@@ -128,5 +128,63 @@ check("/midas craft summarises each profession", lines[1] == "Goldie, Alchemy (6
 MidasDB.recipes = nil
 check("/midas craft with nothing recorded says what to do", R.Lines()[1]:find("open a profession window", 1, true) ~= nil)
 
+-- Profit --------------------------------------------------------------------------------------------------
+ns.MarketValue = function(h)          -- the real one is tested in test_prices.lua; an average is enough here
+  if not h or #h == 0 then return nil end
+  local s = 0; for _, v in ipairs(h) do s = s + v end; return s / #h
+end
+local db = {
+  [2447] = { m = 40, h = { 50 }, q = 900, t = clock },     -- Peacebloom: market 50c
+  [765]  = { m = 30, h = {}, q = 500, t = clock },         -- Silverleaf: no history, so its lowest (30c) counts
+  [3371] = { m = 20, h = { 20 }, q = 100, t = clock },     -- Empty Vial
+  [118]  = { m = 200, h = { 200 }, q = 40, t = clock - 7200 },  -- Minor Healing Potion: 2s
+  [1000] = { m = 50, h = { 50 }, q = 5, t = clock },       -- a cheap product
+}
+local potion = { n = "Minor Healing Potion", out = 118, qmin = 1, qmax = 1, learned = true,
+  r = { { id = 2447, q = 1 }, { id = 765, q = 2 }, { id = 3371, q = 1 } } }
+local e = R.Evaluate(potion, db)
+check("cost = sum of reagent values x amounts (50 + 2x30 + 20 = 130)", e.cost == 130)
+check("sale = product value minus the 5% AH cut (200 x 0.95 = 190)", e.sale == 190)
+check("profit and margin", e.profit == 60 and math.abs(e.margin - 60 / 130) < 1e-9)
+check("tooltip parts list each reagent with its price", #e.parts == 3 and e.parts[2].id == 765 and e.parts[2].each == 30)
+check("product's listed count and scan time come along", e.listed == 40 and e.seen == clock - 7200)
+
+local multi = { out = 1000, qmin = 2, qmax = 4, r = { { id = 3371, q = 1 } } }
+check("several made per craft: the average amount counts (3 x 50 x 0.95 = 142.5)", R.Evaluate(multi, db).sale == 142.5)
+
+local unpriced = { out = 118, r = { { id = 2447, q = 1 }, { id = 4242, q = 1 } } }
+e = R.Evaluate(unpriced, db)
+check("a reagent with no price: no profit, and it is named", e.profit == nil and e.missing[1] == 4242 and e.cost == 50)
+e = R.Evaluate({ out = 4243, r = { { id = 2447, q = 1 } } }, db)
+check("a product with no price: no sale, no profit", e.sale == nil and e.profit == nil)
+check("no price database at all: nothing priced", R.Evaluate(potion, nil).profit == nil)
+
+-- rows for one character, filtered and sorted
+MidasDB.recipes = { me = { name = "Goldie", profs = {
+  Alchemy = { list = {
+    [1] = potion,                                                                  -- +60
+    [2] = { n = "Loser", out = 1000, learned = true, r = { { id = 2447, q = 2 } } },  -- 47.5 - 100 = -52.5
+    [3] = { n = "Unknown recipe", out = 118, r = { { id = 2447, q = 1 } } },       -- not learned
+    [4] = { n = "Enchant", learned = true, r = { { id = 2447, q = 1 } } },          -- makes no item
+    [5] = unpriced,                                                                 -- no profit
+  } },
+  Cooking = { list = { [9] = { n = "Snack", out = 1000, learned = true, r = { { id = 3371, q = 1 } } } } },  -- 27.5
+} } }
+unpriced.n, unpriced.learned = "Mystery", true
+local rows = R.Sort(R.Rows("me", db), "profit", true)
+local names = {}
+for i, r in ipairs(rows) do names[i] = r.name end
+check("known recipes only, best profit first, unpriced last",
+  table.concat(names, ",") == "Minor Healing Potion,Snack,Loser,Mystery")
+check("recipes that make no item are left out", not table.concat(names, ","):find("Enchant", 1, true))
+check("rows carry their profession", rows[2].prof == "Cooking")
+rows = R.Rows("me", db, { knownOnly = false, prof = "Alchemy" })
+check("all recipes of one profession when asked", #rows == 4)
+rows = R.Sort(R.Rows("me", db), "profit", false)
+check("ascending still puts unpriced last", rows[1].name == "Loser" and rows[#rows].name == "Mystery")
+rows = R.Sort(R.Rows("me", db), "name", false)
+check("sort by name", rows[1].name == "Loser" and rows[4].name == "Snack")
+check("a character with nothing recorded has no rows", #R.Rows("nobody", db) == 0)
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
