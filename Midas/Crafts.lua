@@ -184,24 +184,97 @@ end
 -- Cost, sale value and profit of crafting one recipe once.
 --   cost    = every reagent at its value x the amount needed
 --   sale    = the product's value x how many one craft makes (average of min and max), minus the AH cut
---   profit  = sale - cost, margin = profit / cost; both nil when a price is missing
---   parts   = { { id, q, each } } for the tooltip; missing = reagent ids without a price
-function R.Evaluate(recipe, db)
-  local e = { cost = 0, parts = {}, missing = {} }
+--   profit  = sale - cost (at market value), margin = profit / cost; both nil when a price is missing
+--   parts   = { { id, q, each, low, tag } }: each = market value, low = lowest listing now,
+--             tag = "pricey" (now well above market) or "cheap" (now well below), for the buy list
+--   missing = reagent ids without a price
+-- Buying and selling guidance, so you don't overpay or sell into a crashed market:
+--   value / low = the product's market value / lowest listing now (one item)
+--   sellAt  = what to list one at: the lowest listing now, but never above market value
+--   floor   = the lowest price one can sell at without losing money (break-even, after the AH cut)
+--   now     = profit if sold at sellAt today (the realistic number); profit stays the at-market one
+--   budget  = the most all reagents together may cost for one craft to break even at sellAt
+--   warn    = { { level = "bad" | "warn" | "good", text = "..." } }, worst first; flag = worst level
+R.DUMPED = 0.6     -- product's lowest under 60% of market: someone is dumping, or it's a mistake
+R.PRICEY = 1.2     -- reagent's lowest over 120% of market: expensive right now
+R.CHEAP = 0.8      -- reagent's lowest under 80% of market: a good time to buy
+R.MIN_GAP = 100    -- ...and only when the difference is worth at least 1 silver per craft (copper-level swings are noise)
+
+local LEVEL = { bad = 3, warn = 2, good = 1 }
+
+local function lowest(db, id)
+  local rec = db and id and db[id]
+  local m = rec and rec.m
+  if m and m > 0 then return m end
+  return nil
+end
+
+function R.Evaluate(recipe, db, now)
+  now = now or time()
+  local e = { cost = 0, parts = {}, missing = {}, warn = {} }
+  local function warn(level, text, kind) e.warn[#e.warn + 1] = { level = level, text = text, kind = kind } end
+  local function name(id) return (MidasDB.names and MidasDB.names[id]) or ("item " .. tostring(id)) end
+
   for _, r in ipairs(recipe.r or {}) do
     local each = R.ItemValue(db, r.id)
-    e.parts[#e.parts + 1] = { id = r.id, q = r.q, each = each }
-    if each then e.cost = e.cost + each * r.q else e.missing[#e.missing + 1] = r.id end
+    local low = lowest(db, r.id)
+    local part = { id = r.id, q = r.q, each = each, low = low }
+    if each and low then
+      if low > each * R.PRICEY and (low - each) * r.q >= R.MIN_GAP then
+        part.tag = "pricey"
+        warn("warn", ("%s costs more than usual right now (%s, market %s): buy only what you need."):format(
+          name(r.id), ns.Money(low), ns.Money(each)))
+      elseif low < each * R.CHEAP and (each - low) * r.q >= R.MIN_GAP then
+        part.tag = "cheap"
+        warn("good", ("%s is cheap right now (%s, market %s): a good time to stock up."):format(
+          name(r.id), ns.Money(low), ns.Money(each)))
+      end
+    end
+    e.parts[#e.parts + 1] = part
+    if each then e.cost = e.cost + each * r.q
+    else
+      e.missing[#e.missing + 1] = r.id
+      warn("bad", ("No price for %s yet: scan it before trusting this recipe."):format(name(r.id)))
+    end
   end
+
   local value, rec = R.ItemValue(db, recipe.out)
+  e.amount = ((recipe.qmin or 1) + (recipe.qmax or recipe.qmin or 1)) / 2
+  local keep = 1 - R.AH_CUT
   if value then
-    e.amount = ((recipe.qmin or 1) + (recipe.qmax or recipe.qmin or 1)) / 2
-    e.sale = value * e.amount * (1 - R.AH_CUT)
+    e.value, e.low = value, lowest(db, recipe.out)
+    e.sale = value * e.amount * keep
     e.listed, e.seen = rec.q, rec.t
+    e.sellAt = math.min(value, e.low or value)
+    e.budget = e.sellAt * e.amount * keep
+  else
+    warn("bad", ("No price for %s yet: scan it to see what it sells for."):format(name(recipe.out)))
   end
+  if #e.missing == 0 and e.amount > 0 then e.floor = e.cost / (e.amount * keep) end
   if e.sale and #e.missing == 0 then
     e.profit = e.sale - e.cost
+    e.now = e.budget - e.cost
     if e.cost > 0 then e.margin = e.profit / e.cost end
+  end
+
+  if e.low and e.value and e.low < e.value * R.DUMPED and (e.value - e.low) * e.amount >= R.MIN_GAP then
+    warn("warn", ("The lowest listing is far under market (%s, market %s): someone may be dumping, or it's a "
+      .. "mistake. Check the auction house before crafting."):format(ns.Money(e.low), ns.Money(e.value)))
+  end
+  if e.low and e.floor and e.low < e.floor then
+    warn("bad", ("Selling now loses money: the lowest listing is %s, and you need at least %s per item. "
+      .. "Wait, or craft something else."):format(ns.Money(e.low), ns.Money(e.floor)), "loses")
+  end
+  local staleH = (ns.S and ns.S("staleHours")) or 24
+  if e.seen and now - e.seen > staleH * 3600 then
+    warn("warn", ("Prices are from %s: scan again before buying."):format(ns.Ago(e.seen)))
+  end
+
+  table.sort(e.warn, function(a, b) return LEVEL[a.level] > LEVEL[b.level] end)
+  -- The list's warning mark. "Loses money today" is left out: most recipes don't pay, and the list's red
+  -- "Today" number already says so; the mark is for things that are easy to miss.
+  for _, w in ipairs(e.warn) do
+    if w.kind ~= "loses" then e.flag = w.level; break end
   end
   return e
 end
@@ -217,7 +290,7 @@ function R.Rows(guid, db, opts)
     if not opts.prof or opts.prof == profName then
       for id, recipe in pairs(prof.list or {}) do
         if recipe.out and (opts.knownOnly == false or recipe.learned) then
-          local e = R.Evaluate(recipe, db)
+          local e = R.Evaluate(recipe, db, opts.now)
           e.id, e.name, e.prof, e.recipe = id, recipe.n or ("recipe " .. id), profName, recipe
           out[#out + 1] = e
         end
@@ -227,7 +300,7 @@ function R.Rows(guid, db, opts)
   return out
 end
 
--- Sort rows by "profit", "margin", "cost", "sale" or "name". Rows without that number always go last.
+-- Sort rows by "now", "profit", "margin", "cost", "sale" or "name". Rows without that number always go last.
 function R.Sort(rows, by, desc)
   table.sort(rows, function(a, b)
     if by == "name" then

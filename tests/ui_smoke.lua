@@ -461,12 +461,26 @@ check("craft panel built", cp and cp.list and cp.summary)
 if cp and cp.list then
   local order = {}
   for i, d in ipairs(cp.data) do order[i] = d.name end
-  check("known recipes, best profit first, unpriced last", table.concat(order, ",") == "Flask,Snack,Bad Idea,Mystery")
-  check("summary counts profitable and unpriced", cp.summary:GetText():find("4 recipes, 2 profitable, 1 unpriced", 1, true) ~= nil)
+  check("known recipes, best profit today first, unpriced last", table.concat(order, ",") == "Flask,Snack,Bad Idea,Mystery")
+  check("summary counts recipes and today's profitable ones", cp.summary:GetText():find("4 recipes", 1, true) ~= nil
+    and cp.summary:GetText():find("2 profitable today", 1, true) ~= nil)
   local row = cp.list.rows[1]
-  check("first row shows its name and a green profit", row.cells.name:GetText() == "Flask" and row.cells.profit:GetText():find("|cff55ff55", 1, true))
-  try("hover a recipe", row._scripts.OnEnter, row)
-  try("hover the unpriced recipe", cp.list.rows[4]._scripts.OnEnter, cp.list.rows[4])
+  check("first row shows its name and a green profit today", row.cells[1]:GetText() == "Flask" and row.cells[2]:GetText():find("|cff55ff55", 1, true))
+  check("the first recipe is selected and shown on the right", cp.selected == 1 and cp.detail.title:GetText() == "Flask")
+  local function detailText()
+    local t = {}
+    for _, r in ipairs(cp.detail.rows) do t[#t + 1] = (r.l:GetText() or "") .. " | " .. (r.r:GetText() or "") end
+    return table.concat(t, "\n")
+  end
+  check("detail lists what to buy", detailText():find("5x", 1, true) and detailText():find("2x", 1, true))
+  check("detail says what to sell at and the lowest to go", detailText():find("Sell at", 1, true) and detailText():find("Don't go below", 1, true))
+  try("hover a recipe (product tooltip)", row._scripts.OnEnter, row)
+  try("click the losing recipe", cp.list.rows[3]._scripts.OnClick, cp.list.rows[3])
+  check("clicking selects it", cp.selected == 2 and cp.detail.title:GetText() == "Bad Idea")
+  check("a recipe that loses money today says so", cp.detail.warn:GetText():find("Selling now loses money", 1, true) ~= nil)
+  try("click the unpriced recipe", cp.list.rows[4]._scripts.OnClick, cp.list.rows[4])
+  check("an unpriced reagent is named in the warnings", cp.detail.warn:GetText():find("No price for", 1, true) ~= nil)
+  check("and its row has a red warning mark", cp.list.rows[4].cells[4]:GetText():find("|cffff4444!", 1, true) ~= nil)
   try("open the profession menu", cp.profBtn._scripts.OnClick, cp.profBtn)
   cp.prof = "Cooking"; try("refresh after picking Cooking", ns.UI.Select, "craft")
   check("profession filter", #cp.data == 1 and cp.data[1].name == "Snack")

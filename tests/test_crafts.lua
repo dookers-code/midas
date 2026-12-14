@@ -129,6 +129,7 @@ MidasDB.recipes = nil
 check("/midas craft with nothing recorded says what to do", R.Lines()[1]:find("open a profession window", 1, true) ~= nil)
 
 -- Profit --------------------------------------------------------------------------------------------------
+ns.Money = function(c) return ("%dc"):format(math.floor(c + 0.5)) end
 ns.MarketValue = function(h)          -- the real one is tested in test_prices.lua; an average is enough here
   if not h or #h == 0 then return nil end
   local s = 0; for _, v in ipairs(h) do s = s + v end; return s / #h
@@ -185,6 +186,73 @@ check("ascending still puts unpriced last", rows[1].name == "Loser" and rows[#ro
 rows = R.Sort(R.Rows("me", db), "name", false)
 check("sort by name", rows[1].name == "Loser" and rows[4].name == "Snack")
 check("a character with nothing recorded has no rows", #R.Rows("nobody", db) == 0)
+
+-- Buying and selling guidance --------------------------------------------------------------------------------
+-- potion: cost 130, product market 200, lowest 200 -> sell at 200, now = at market = 60
+e = R.Evaluate(potion, db)
+check("sell at the lowest listing when it's at market", e.sellAt == 200 and e.now == 60 and e.profit == 60)
+check("break-even floor = cost / (amount x 0.95)", math.abs(e.floor - 130 / 0.95) < 1e-9)
+check("reagent budget = what the sale brings in", e.budget == 190)
+check("nothing unusual: no warnings, no flag", #e.warn == 0 and e.flag == nil)
+
+-- the product's lowest listing is under market: sell there, and profit now is lower than at market
+db[118].m = 160
+e = R.Evaluate(potion, db)
+check("undercut market: sell at the lowest (160), not at market", e.sellAt == 160)
+check("profit now uses the realistic price (160 x 0.95 - 130 = 22)", math.abs(e.now - 22) < 1e-9 and e.profit == 60)
+check("a lowest 20% under market isn't called dumping", e.flag == nil)
+
+-- dumped far below market and below break-even: both warnings, worst first
+db[118].m = 100
+e = R.Evaluate(potion, db)
+check("dumped: a warning about a lowest far under market", (function()
+  for _, w in ipairs(e.warn) do if w.text:find("far under market", 1, true) then return true end end end)())
+check("under break-even: 'selling now loses money' comes first in the detail", e.warn[1].level == "bad"
+  and e.warn[1].text:find("Selling now loses money", 1, true) ~= nil)
+check("the list mark shows the dumping warning, not 'loses money'", e.flag == "warn")
+check("and profit now is negative", e.now < 0)
+db[118].m = 130    -- under the 136.8 break-even, but not dumped (over 60% of market)
+e = R.Evaluate(potion, db)
+check("only 'loses money': explained in the detail, no mark in the list", e.warn[1].kind == "loses" and e.flag == nil)
+db[118].m = 200
+
+-- a product listed above market is sold at market, never above
+db[118].m = 300
+check("lowest above market: sell at market", R.Evaluate(potion, db).sellAt == 200)
+db[118].m = 200
+
+-- reagents: expensive right now vs cheap right now (only when the gap is worth 1 silver or more per craft)
+db[2447].m = 70    -- market 50: 40% over, but only 20 copper more
+e = R.Evaluate(potion, db)
+check("a copper-sized swing isn't worth a note", e.parts[1].tag == nil and e.flag == nil)
+db[2447].h, db[2447].m = { 5000 }, 7000    -- market 50s, lowest 70s: 20 silver more
+e = R.Evaluate(potion, db)
+local function hasWarning(text)
+  for _, w in ipairs(e.warn) do if w.text:find(text, 1, true) then return true end end
+  return false
+end
+check("a reagent listed well over market is tagged pricey and warned about",
+  e.parts[1].tag == "pricey" and e.flag == "warn" and hasWarning("costs more than usual"))
+db[2447].m = 3000  -- market 50s, lowest 30s
+e = R.Evaluate(potion, db)
+check("a reagent listed well under market is tagged cheap, a good-news note", e.parts[1].tag == "cheap" and e.flag == "good")
+check("each part keeps its lowest listing for the buy list", e.parts[1].low == 3000 and e.parts[1].each == 5000)
+db[2447].h, db[2447].m = { 50 }, 40
+
+-- old prices
+db[118].t = clock - 3 * 86400
+e = R.Evaluate(potion, db, clock)
+check("prices older than a day: a warning to scan again", e.flag == "warn" and e.warn[1].text:find("scan again", 1, true) ~= nil)
+db[118].t = clock - 7200
+
+-- missing prices are the worst kind of warning
+e = R.Evaluate(unpriced, db)
+check("a reagent without a price: a 'bad' warning naming it", e.flag == "bad" and e.warn[1].text:find("item 4242", 1, true) ~= nil)
+check("no floor or profit now without every reagent's price", e.floor == nil and e.now == nil)
+
+-- sorting by profit now
+rows = R.Sort(R.Rows("me", db), "now", true)
+check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")
 
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
