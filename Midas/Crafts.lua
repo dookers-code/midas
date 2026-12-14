@@ -1,0 +1,178 @@
+local _, ns = ...
+
+-- Recipe recorder (crafting profit, step 1). The game only tells an addon about a profession's recipes while
+-- that profession's window is open, so every time you open one, Midas saves what each recipe makes and what it
+-- needs. The profit view (step 3) and the desktop app (step 4) price those recipes from the price database.
+--
+--   MidasDB.recipes[playerGUID] = { name = "Char", profs = { [professionName] = {
+--     t = recorded at, id = professionID, skill = 225, max = 300, n = number of recipes,
+--     list = { [recipeID] = { n = name, out = itemID or nil, qmin = 1, qmax = 1, learned = true or nil,
+--                             r = { { id = reagent itemID, q = quantity }, ... }, skipped = optional slots } } } } }
+--
+-- MidasDB.probe.craft[professionName] keeps the raw answers for a few recipes, so the field names this client
+-- really uses can be checked (the rule in CLAUDE.md: build from probes of this client).
+-- Nothing here is a protected call: these are read-only questions about the open profession window.
+local R = {}
+ns.Crafts = R
+
+R.SAMPLES = 3       -- recipes whose raw answers are kept in the probe
+R.DELAY = 1         -- seconds to wait after the last window event before reading (they come in bursts)
+
+function R.Log(msg)
+  MidasDB.craftLog = MidasDB.craftLog or {}
+  table.insert(MidasDB.craftLog, date("%m-%d %H:%M:%S ") .. msg)
+  while #MidasDB.craftLog > 40 do table.remove(MidasDB.craftLog, 1) end
+end
+
+-- A plain copy of a table the game returned, safe to keep in SavedVariables: functions and userdata become
+-- their type name, and nesting stops at `depth` (6 reaches a schematic's reagent item IDs).
+function R.Raw(v, depth)
+  depth = depth or 6
+  local t = type(v)
+  if t == "table" then
+    if depth <= 0 then return "table" end
+    local out = {}
+    for k, x in pairs(v) do
+      if type(k) == "string" or type(k) == "number" then out[k] = R.Raw(x, depth - 1) end
+    end
+    return out
+  elseif t == "string" or t == "number" or t == "boolean" or t == "nil" then
+    return v
+  end
+  return t
+end
+
+local function call(fn, ...)
+  if not fn then return nil end
+  local ok, a = pcall(fn, ...)
+  if ok then return a end
+  return nil
+end
+
+-- Is this slot one every craft needs (basic), or an optional/finishing reagent? Newer schematics say so with
+-- reagentType (Enum.CraftingReagentType.Basic); older ones may only have `required`.
+local function isBasic(slot)
+  local types = Enum and Enum.CraftingReagentType
+  if slot.reagentType ~= nil and types and types.Basic ~= nil then return slot.reagentType == types.Basic end
+  return slot.required ~= false
+end
+
+local function rememberName(id)
+  if not id or (MidasDB.names and MidasDB.names[id]) then return end
+  local name = C_Item and call(C_Item.GetItemNameByID, id)
+  if name and name ~= "" then MidasDB.names = MidasDB.names or {}; MidasDB.names[id] = name end
+end
+
+-- One recipe as Midas keeps it, from GetRecipeInfo + GetRecipeSchematic. nil without a schematic.
+function R.ReadRecipe(id, info, schematic)
+  if type(schematic) ~= "table" then return nil end
+  local rec = {
+    n = (info and info.name) or schematic.name,
+    out = schematic.outputItemID,
+    qmin = schematic.quantityMin, qmax = schematic.quantityMax,
+    learned = (info and info.learned) and true or nil,
+    r = {},
+  }
+  local skipped = 0
+  for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+    local first = slot.reagents and slot.reagents[1]
+    if isBasic(slot) and first and first.itemID then
+      rec.r[#rec.r + 1] = { id = first.itemID, q = slot.quantityRequired or 1 }
+      rememberName(first.itemID)
+    else
+      skipped = skipped + 1
+    end
+  end
+  if skipped > 0 then rec.skipped = skipped end
+  rememberName(rec.out)
+  return rec
+end
+
+-- Read the open profession window. Returns the profession record and its name, or nil and why not.
+function R.ReadOpen(now)
+  local ui = C_TradeSkillUI
+  if not (ui and ui.GetAllRecipeIDs and ui.GetRecipeSchematic) then return nil, "no C_TradeSkillUI" end
+  -- someone else's profession (a link or a guild list) is not yours to craft from
+  if call(ui.IsTradeSkillLinked) or call(ui.IsTradeSkillGuild) or call(ui.IsNPCCrafting) then return nil, "not your own profession" end
+  local base = call(ui.GetBaseProfessionInfo)
+  local name = type(base) == "table" and base.professionName
+  if not name or name == "" then return nil, "no profession name" end
+  local ids = call(ui.GetAllRecipeIDs)
+  if type(ids) ~= "table" or #ids == 0 then return nil, "no recipes yet" end
+
+  local prof = { t = now, id = base.professionID, skill = base.skillLevel, max = base.maxSkillLevel, list = {}, n = 0 }
+  local probe = { t = now, base = R.Raw(base), recipes = #ids, samples = {} }
+  for _, id in ipairs(ids) do
+    local info = call(ui.GetRecipeInfo, id)
+    local schematic = call(ui.GetRecipeSchematic, id, false)
+    local rec = R.ReadRecipe(id, info, schematic)
+    if rec then
+      prof.list[id] = rec
+      prof.n = prof.n + 1
+      if #probe.samples < R.SAMPLES and #rec.r > 0 then
+        probe.samples[#probe.samples + 1] = { id = id, info = R.Raw(info), schematic = R.Raw(schematic) }
+      end
+    end
+  end
+  return prof, name, probe
+end
+
+-- Read and save the open profession for the logged-in character.
+function R.Record(now)
+  now = now or time()
+  local prof, name, probe = R.ReadOpen(now)
+  if not prof then R.Log("not recorded: " .. tostring(name)); return nil end
+  local guid = UnitGUID and UnitGUID("player")
+  if not guid then return nil end
+  MidasDB.recipes = MidasDB.recipes or {}
+  local char = MidasDB.recipes[guid] or { profs = {} }
+  MidasDB.recipes[guid] = char
+  char.name = UnitName and UnitName("player") or char.name
+  char.profs[name] = prof
+  MidasDB.probe = MidasDB.probe or {}
+  MidasDB.probe.craft = MidasDB.probe.craft or {}
+  MidasDB.probe.craft[name] = probe
+  local learned = 0
+  for _, rec in pairs(prof.list) do if rec.learned then learned = learned + 1 end end
+  R.Log(("%s: %d recipes (%d known), skill %s/%s"):format(name, prof.n, learned, tostring(prof.skill), tostring(prof.max)))
+  return prof, name
+end
+
+-- Events. The window sends several in a row while it loads, so reading waits until they stop.
+local pending = false
+local function later()
+  if pending then return end
+  pending = true
+  local function run() pending = false; local ok, err = pcall(R.Record); if not ok then R.Log("failed: " .. tostring(err)) end end
+  if C_Timer and C_Timer.After then C_Timer.After(R.DELAY, run) else run() end
+end
+
+local handlers = {
+  TRADE_SKILL_SHOW = later,
+  TRADE_SKILL_LIST_UPDATE = later,
+  TRADE_SKILL_DATA_SOURCE_CHANGED = later,
+}
+R.handlers = handlers   -- for the tests
+
+local f = CreateFrame("Frame")
+for ev in pairs(handlers) do pcall(f.RegisterEvent, f, ev) end   -- an event unknown to this client must not break loading
+f:SetScript("OnEvent", function(_, ev, ...)
+  local h = handlers[ev]
+  if h then h(...) end
+end)
+
+-- `/midas craft`: what has been recorded, per character and profession.
+function R.Lines()
+  local out = {}
+  for _, char in pairs(MidasDB.recipes or {}) do
+    for name, prof in pairs(char.profs or {}) do
+      local learned = 0
+      for _, rec in pairs(prof.list or {}) do if rec.learned then learned = learned + 1 end end
+      out[#out + 1] = ("%s, %s (%s/%s): %d recipes, %d known, recorded %s"):format(char.name or "?", name,
+        tostring(prof.skill or "?"), tostring(prof.max or "?"), prof.n or 0, learned, prof.t and ns.Ago(prof.t) or "never")
+    end
+  end
+  table.sort(out)
+  if #out == 0 then out[1] = "no recipes recorded yet: open a profession window" end
+  return out
+end

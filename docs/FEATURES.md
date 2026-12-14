@@ -50,6 +50,13 @@ yet seen working in the client. **Idea** = not built.
 | Your auctions, asked for 3 s after the AH opens (skipped during scans or when throttled) | Simulated | Stores the game's `buyoutAmount` as given; whether it is per unit for commodities is unconfirmed |
 | Gold history (one sample per hour at most, 400 kept) and `/midas chars` (every character, richest first, total) | Simulated | |
 
+### Crafting (`Crafts.lua`; step 1 of the crafting-profit feature)
+| Feature | Status | Notes |
+|---|---|---|
+| Opening a profession window records its recipes in `MidasDB.recipes[guid].profs[name]`: output item and amount, basic reagents with amounts, known or not, skill | Simulated | `C_TradeSkillUI` (`GetAllRecipeIDs`, `GetRecipeSchematic`, `GetRecipeInfo`, `GetBaseProfessionInfo`) exists in this client per `/midas probe`; field names come from Blizzard's docs until the probe below confirms them. Optional/finishing reagents are skipped (counted in `skipped`) |
+| Linked or guild professions are never recorded as yours; an empty list (window still loading) overwrites nothing | Simulated | |
+| Raw answers for 3 recipes per profession in `MidasDB.probe.craft[name]`, log in `craftLog`, `/midas craft` | Simulated | The probe is how the next steps get checked against this client |
+
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
 - Posting below the vendor price, or far below market, always asks for confirmation.
@@ -75,8 +82,10 @@ Roughly in the order they would be most useful. None of these are built.
 3. **Character portal** (below). The market-data half exists (the app and `tools/portal.py`); the addon's snapshot
    module is built (step 6a, not yet seen in game); the app's character pages are next (step 6b).
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
-5. **Crafting profit**: read recipes from the trade skill UI, price reagents from the price DB, show profit per
-   craft and a crafting queue.
+5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);
+   (2) record vendor prices while a merchant is open, for reagents the AH rarely has; (3) a Craft tab: cost from
+   reagent prices, sale value after the 5% AH cut, profit per craft, sortable; (4) a crafting page in the desktop
+   app across all characters. Later: a crafting queue.
 6. **Mailing**: send items to alts by group, with the mailbox open.
 7. **Sniper / alerts**: flag listings far below market during a quick scan.
 8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder.

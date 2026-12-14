@@ -30,6 +30,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Search.lua` | Item classification (class/subclass) and the query language |
 | `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
 | `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
+| `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
 | `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Settings.lua` | One tab each |
 | `UI_AHTab.lua` | The "Midas" button on the auction house frame; docks the main window over the AH |
@@ -45,6 +46,9 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `groups[]` | `{ name, created, entries = {{type="item",id}, {type="query",text}} }` | Groups |
 | `chars[playerGUID]` | `{ name, server, class, race, faction, level, money, gold = {{t,m}…}, bags, bank, mail = {[itemID]=count}, mailGold, auctions = {{id,q,p,sold}…}, profs = {{name,rank,max}…}, seen = {bags,bank,mail,auctions}, updated }` | One record per character (SavedVariables are account-wide). Each place is kept from its last visit: `seen[place]` says when. `gold`: at most one sample per hour, unchanged amounts once a day, 400 kept. `p` is the game's `buyoutAmount` as given |
 | `charLog` | array of strings (capped) | Snapshot steps that failed |
+| `recipes[playerGUID]` | `{ name, profs = { [professionName] = { t, id, skill, max, n, list = { [recipeID] = { n, out, qmin, qmax, learned, r = {{id,q}…}, skipped } } } } }` | Written each time a profession window is open (after its events stop for 1 s). `out` is nil for recipes that make no item; `r` holds only basic reagents; `skipped` counts optional/finishing slots. Linked/guild professions and empty lists are never saved |
+| `craftLog` | array of strings (capped) | What each recording did, or why it didn't |
+| `probe.craft[professionName]` | `{ t, base, recipes, samples = {{id, info, schematic}…} }` | Raw `GetBaseProfessionInfo` and, for 3 recipes with reagents, raw `GetRecipeInfo` / `GetRecipeSchematic` (6 levels deep) |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |
 | `log`, `shopLog`, `postLog` | arrays of strings (capped) | Diagnostics; **the first thing to read when something fails** |
