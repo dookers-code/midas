@@ -62,6 +62,22 @@ Items marked *(verified)* were confirmed in the running game.
   (`C_Item.RequestLoadItemDataByID`, `GET_ITEM_INFO_RECEIVED`), so Midas caches them and trickles requests.
 - `C_Item.GetItemInfo(id)`: index 11 is the vendor sell price, index 8 the max stack (some builds return a table).
 
+## Professions *(verified 2026-12-14, `probe.craft` from Alchemy, Cooking, First Aid, Herbalism, Fishing)*
+- The modern `C_TradeSkillUI` is the one to use; the classic `GetTradeSkillInfo` / `GetNumTradeSkills` are nil. It only
+  answers for the profession whose window is open: `GetAllRecipeIDs()` lists every recipe of it (known or not:
+  Alchemy 197, 54 known).
+- `GetRecipeInfo(id)`: `name`, `learned`, `recipeID`, `categoryID`, `craftable`, `hyperlink` (an item link of the
+  product), `supportsQualities = false`, `relativeDifficulty`, `numSkillUps`, `maxTrivialLevel`.
+- `GetRecipeSchematic(id, false)`: `outputItemID`, `quantityMin`/`quantityMax` (1-5 seen, always min = max),
+  `reagentSlotSchematics[]` with `reagents[1].itemID`, `quantityRequired`, `required = true` and **`reagentType = 1`**
+  for every ordinary reagent. No optional or finishing slots exist in these professions (nothing was skipped).
+- `GetBaseProfessionInfo()`: `professionName`, `professionID` (Alchemy 171, Cooking 185, First Aid 129,
+  Herbalism 182, Fishing 356), `skillLevel`, `maxSkillLevel`, `isPrimaryProfession`, `expansionName = "Unknown"`.
+- Herbalism and Fishing have recipes in this client: housing decor (Greenhouse, Fishing Hut, ...). Recipes also make
+  housing furniture (Alchemy Laboratory, Iron Oven).
+- `TRADE_SKILL_LIST_UPDATE` keeps firing while a window is open (Cooking was re-read 3 times in 6 s); harmless, since a
+  read only replaces the profession's own record.
+
 ## UI and game-UI quirks
 - Frames with backdrops need `BackdropTemplate`. Edit boxes fire `OnTextChanged` when `SetText` is called (the Post tab relies on it).
 - The Blizzard AH frame's tabs are plain buttons chained at the bottom; Midas's tab is its own button and docking is an overlay

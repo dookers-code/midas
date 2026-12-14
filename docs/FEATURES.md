@@ -53,9 +53,9 @@ yet seen working in the client. **Idea** = not built.
 ### Crafting (`Crafts.lua`; step 1 of the crafting-profit feature)
 | Feature | Status | Notes |
 |---|---|---|
-| Opening a profession window records its recipes in `MidasDB.recipes[guid].profs[name]`: output item and amount, basic reagents with amounts, known or not, skill | Simulated | `C_TradeSkillUI` (`GetAllRecipeIDs`, `GetRecipeSchematic`, `GetRecipeInfo`, `GetBaseProfessionInfo`) exists in this client per `/midas probe`; field names come from Blizzard's docs until the probe below confirms them. Optional/finishing reagents are skipped (counted in `skipped`) |
+| Opening a profession window records its recipes in `MidasDB.recipes[guid].profs[name]`: output item and amount, basic reagents with amounts, known or not, skill | Verified (2026-12-14: 5 professions, 367 recipes) | Field names confirmed by the probe (see CLIENT-NOTES "Professions"). Optional/finishing reagents would be skipped (counted in `skipped`); none exist in these professions |
 | Linked or guild professions are never recorded as yours; an empty list (window still loading) overwrites nothing | Simulated | |
-| Raw answers for 3 recipes per profession in `MidasDB.probe.craft[name]`, log in `craftLog`, `/midas craft` | Simulated | The probe is how the next steps get checked against this client |
+| Raw answers for 3 recipes per profession in `MidasDB.probe.craft[name]`, log in `craftLog`, `/midas craft` | Verified | |
 
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
