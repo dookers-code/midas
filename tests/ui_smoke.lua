@@ -489,6 +489,69 @@ if cp and cp.list then
   check("headers are sortable", nameHead and nameHead.key == "name")
   try("a profession window recorded something: the open tab refreshes", ns.OnCraftsChanged)
 end
+-- Craft -> Shopping: "Shop for reagents" for 2 Flasks (5 Peacebloom + 2 item 11 each), then buy from the list
+if cp and cp.list then
+  ns.SetS("enableBuying", true); quoteMult = 1; quoteUnavailable = false
+  ns.Shop.Reset()
+  cp.prof = nil
+  try("craft tab again", ns.UI.Select, "craft")
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  cp.detail.crafts:SetText("2")
+  local before = #searches
+  try("click Shop for reagents", cp.detail.shop._scripts.OnClick, cp.detail.shop)
+  check("the Shopping tab opens", ns.UI.current == "shopping")
+  check("with the recipe's shopping list", sp.plan and sp.plan.title == "2x Flask"
+    and sp.plan.items[10].need == 10 and sp.plan.items[11].need == 4)
+  check("the source says which recipe", sp.sourceBtn:GetText():find("Recipe: 2x Flask", 1, true) ~= nil)
+  pump(clock + 30)
+  check("it searched exactly the reagents", #searches == before + 2 and table.concat(sp.ids, ",") == "10,11")
+
+  local function itemRow(id)
+    for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.id == id then return row end end
+  end
+  local r10 = itemRow(10)
+  check("reagent rows say how many are needed", r10 and r10.name:GetText():find("10x", 1, true) ~= nil)
+  check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff55ff55", 1, true) ~= nil)
+  try("click Peacebloom", r10._scripts.OnClick, r10)
+  check("the quantity box is filled with what's needed", sp.qtyBox:GetText() == "10")
+  check("the header says the need and the max", sp.sel:GetText():find("need 10 more, pay at most", 1, true) ~= nil)
+  check("the buy line says what 10 cost now", sp.buyText:GetText():find("10 now costs", 1, true) ~= nil
+    and not sp.buyText:GetText():find("Over your max", 1, true))
+
+  -- a reagent whose listings are over the max gets a clear warning before anything is bought
+  sp.plan.items[11].max = 1000
+  local r11 = itemRow(11)
+  try("click item 11", r11._scripts.OnClick, r11)
+  check("over the max: the buy line warns", sp.buyText:GetText():find("Over your max", 1, true) ~= nil)
+  sp.plan.items[11].max = 1500
+
+  -- buy the 10 Peacebloom through the usual Buy -> Confirm; it counts against the list
+  try("click Peacebloom again", r10._scripts.OnClick, r10)
+  local nP = #purchases
+  try("click Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
+  check("Buy only asked for a quote for the needed 10", purchases[nP + 1] == "start:10:10")
+  pump(clock + 1)
+  try("click Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
+  pump(clock + 1)
+  check("bought exactly 10", purchases[nP + 2] == "confirm:10:10")
+  check("the purchase counts against the list", sp.plan.items[10].bought == 10)
+  check("the message says nothing more is needed", sp.buyText:GetText():find("0 more needed", 1, true) ~= nil)
+  pump(clock + 5)
+  r10 = itemRow(10)
+  check("and the row shows it's done", r10 and r10.name:GetText():find("done", 1, true) ~= nil)
+
+  -- choosing a group leaves the shopping list
+  ns.Groups.Create("Herbs2")
+  try("open the source menu", sp.sourceBtn._scripts.OnClick, sp.sourceBtn)
+  local m = ns.UI._menu
+  if m and m.list then
+    for _, row in ipairs(m.list.rows) do
+      if rawget(row, "value") and type(row.value) == "table" then try("pick a group", row._scripts.OnClick, row); break end
+    end
+  end
+  check("picking a group clears the recipe list", sp.plan == nil and sp.sourceBtn:GetText():find("Group:", 1, true) ~= nil)
+end
+
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
 local step = ns.UI.TabStep(780, #ns.UI.order)
 check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)

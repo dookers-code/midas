@@ -43,6 +43,7 @@ end
 
 local function showDetail(e)
   local d = panel.detail
+  if d.shop then d.shop:SetEnabled(e ~= nil and #e.parts > 0) end
   if not e then
     d.title:SetText("")
     d.sub:SetText("Pick a recipe on the left.")
@@ -78,6 +79,10 @@ local function showDetail(e)
   lines[#lines + 1] = { "Selling today", signed(e.now) }
   lines[#lines + 1] = { "|cffaaaaaaAt market value|r", signed(e.profit) }
   setLines(lines)
+  -- the warnings start right under the last line, so they get all the room that's left
+  d.warn:ClearAllPoints()
+  d.warn:SetPoint("TOPLEFT", 12, -50 - math.min(#lines, #d.rows) * 16 - 6)
+  d.warn:SetPoint("BOTTOMRIGHT", -12, 40)
 
   local w = {}
   for _, x in ipairs(e.warn) do w[#w + 1] = WARN_COLOR[x.level] .. x.text .. "|r" end
@@ -233,7 +238,22 @@ UI.RegisterPanel("craft", "Craft", function(f)
   end
   det.warn = UI.Text(det, "", "GameFontHighlightSmall")
   det.warn:SetPoint("TOPLEFT", 12, -50 - 18 * 16 - 6)
-  det.warn:SetPoint("BOTTOMRIGHT", -12, 10)
+  det.warn:SetPoint("BOTTOMRIGHT", -12, 40)
   det.warn:SetJustifyV("TOP")
   det.warn:SetWordWrap(true)
+
+  -- "Crafts: [3]  [Shop for reagents]": opens the Shopping tab with what N crafts need and the most to pay
+  local cl = UI.Text(det, "Crafts:", "GameFontNormal")
+  cl:SetPoint("BOTTOMLEFT", 12, 14)
+  det.crafts = UI.EditBox(det, 40, 20)
+  det.crafts:SetPoint("LEFT", cl, "RIGHT", 8, 0)
+  det.crafts:SetNumeric(true)
+  det.crafts:SetText("1")
+  det.shop = UI.Button(det, "Shop for reagents", 150, 22, function()
+    local sel
+    for _, r in ipairs(panel.data) do if r.id == panel.selected then sel = r end end
+    if not sel or not ns.ShopForPlan then return end
+    ns.ShopForPlan(R.ShoppingPlan(sel, det.crafts:GetText()))
+  end)
+  det.shop:SetPoint("BOTTOMRIGHT", -10, 10)
 end, refresh)

@@ -317,6 +317,25 @@ function R.Sort(rows, by, desc)
   return rows
 end
 
+-- A shopping list for `crafts` crafts of one evaluated recipe, for the Shopping tab:
+--   { title = "3x Flask", crafts = 3, ids = { reagent ids in recipe order },
+--     items = { [id] = { need = how many in total, max = the most to pay for one (its market value), bought = 0 } } }
+-- A reagent used in two slots is merged into one line. `max` is nil for a reagent without a price.
+function R.ShoppingPlan(e, crafts)
+  crafts = math.max(1, math.floor(tonumber(crafts) or 1))
+  local plan = { title = ("%dx %s"):format(crafts, e.name or "recipe"), crafts = crafts, recipe = e.id, ids = {}, items = {} }
+  for _, p in ipairs(e.parts or {}) do
+    local it = plan.items[p.id]
+    if not it then
+      it = { need = 0, max = p.each, bought = 0 }
+      plan.items[p.id] = it
+      plan.ids[#plan.ids + 1] = p.id
+    end
+    it.need = it.need + p.q * crafts
+  end
+  return plan
+end
+
 -- `/midas craft`: what has been recorded, per character and profession.
 function R.Lines()
   local out = {}

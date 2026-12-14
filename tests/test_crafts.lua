@@ -250,6 +250,21 @@ e = R.Evaluate(unpriced, db)
 check("a reagent without a price: a 'bad' warning naming it", e.flag == "bad" and e.warn[1].text:find("item 4242", 1, true) ~= nil)
 check("no floor or profit now without every reagent's price", e.floor == nil and e.now == nil)
 
+-- a shopping list for the Shopping tab
+e = R.Evaluate(potion, db)
+e.name, e.id = "Minor Healing Potion", 1
+local plan = R.ShoppingPlan(e, 3)
+check("shopping list title and crafts", plan.title == "3x Minor Healing Potion" and plan.crafts == 3)
+check("reagents in recipe order", table.concat(plan.ids, ",") == "2447,765,3371")
+check("need = amount per craft x crafts", plan.items[2447].need == 3 and plan.items[765].need == 6)
+check("pay at most = the reagent's market value", plan.items[2447].max == 50 and plan.items[765].max == 30)
+check("nothing bought yet", plan.items[3371].bought == 0)
+local twice = R.ShoppingPlan({ name = "X", parts = { { id = 1, q = 2, each = 5 }, { id = 1, q = 1, each = 5 } } }, 2)
+check("a reagent in two slots becomes one line", #twice.ids == 1 and twice.items[1].need == 6)
+check("nonsense crafts count means 1", R.ShoppingPlan(e, "abc").crafts == 1 and R.ShoppingPlan(e, 0).crafts == 1)
+local np = R.ShoppingPlan({ name = "Y", parts = { { id = 9, q = 1 } } }, 1)
+check("a reagent without a price has no max", np.items[9].max == nil)
+
 -- sorting by profit now
 rows = R.Sort(R.Rows("me", db), "now", true)
 check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")

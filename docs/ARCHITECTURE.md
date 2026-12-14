@@ -144,6 +144,12 @@ Resolve a group/filter → live search every item → show all listings sorted b
 `idle → quoting → confirm → buying → done | failed`. The **price guard** compares the quote with what the listings
 we saw would cost (`Shop.LadderCost`) and requires Shift on Confirm if it is more than the setting % above.
 
+**Shopping list from the Craft tab:** `ns.ShopForPlan(plan)` takes a list from `Crafts.R.ShoppingPlan(evaluated recipe,
+crafts)` = `{ title, crafts, ids, items = { [id] = { need, max, bought } } }`. While `panel.plan` is set and no group or
+filter is chosen, `resolveIds` returns its reagents. It only colours prices against `max`, pre-fills the quantity box
+with what's still needed, prices that quantity with `LadderCost`, and adds a note at Confirm when the quote is over
+`max`; a `done` purchase adds to `bought` once (`st.countedForPlan`). The Buy/Confirm click handlers are untouched.
+
 ### Posting (`UI_Post.lua`, `Post.lua`)
 Select a bag item → `Post.Kind` asks the game (by item location) whether it is a *commodity* or a single *item* →
 `CheckSellable` → a live search shows the competition and suggests a price → warnings are computed continuously →
