@@ -18,6 +18,7 @@ Search.lua
 Groups.lua
 Chars.lua
 Crafts.lua
+Vendor.lua
 UI.lua
 UI_Scan.lua
 UI_Prices.lua

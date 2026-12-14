@@ -277,6 +277,23 @@ local hopeless = R.ShoppingPlan({ name = "H", parts = { { id = 1, q = 1, each = 
 check("break-even never goes below zero", hopeless.items[1].limit == 0)
 check("no sale price: no break-even", np.items[9].limit == nil)
 
+-- vendor prices (Vendor.lua): a merchant's price wins when it's cheaper than the auction house
+MidasDB.vendor = { [3371] = { p = 4, s = 5, t = clock } }    -- Empty Vial: 5 for 20c at a vendor, AH 20c each
+e = R.Evaluate(potion, db)
+check("a reagent cheaper at a vendor is costed at the vendor price", e.parts[3].each == 4 and e.parts[3].source == "vendor")
+check("and the recipe cost drops (50 + 60 + 4 = 114)", e.cost == 114)
+check("a vendor part keeps no AH lowest, so it gets no cheap/pricey tag", e.parts[3].low == nil and e.parts[3].tag == nil)
+plan = R.ShoppingPlan(e, 2)
+check("the shopping list marks it as a vendor buy", plan.items[3371].vendor == 4 and plan.items[3371].need == 2)
+check("AH reagents are not vendor buys", plan.items[2447].vendor == nil)
+MidasDB.vendor = { [3371] = { p = 100, s = 1, t = clock } }  -- dearer at the vendor than on the AH (20c)
+e = R.Evaluate(potion, db)
+check("a vendor dearer than the AH is ignored for the cost", e.parts[3].each == 20 and e.parts[3].source == nil and e.parts[3].vendor == 100)
+MidasDB.vendor = { [4242] = { p = 7, s = 1, t = clock } }    -- no AH price at all, but a vendor sells it
+e = R.Evaluate(unpriced, db)
+check("a reagent only a vendor sells is no longer unpriced", #e.missing == 0 and e.parts[2].each == 7 and e.profit ~= nil)
+MidasDB.vendor = nil
+
 -- sorting by profit now
 rows = R.Sort(R.Rows("me", db), "now", true)
 check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")

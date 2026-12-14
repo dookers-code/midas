@@ -30,6 +30,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Search.lua` | Item classification (class/subclass) and the query language |
 | `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
 | `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
+| `Vendor.lua` | Vendor prices: reads an open merchant into `MidasDB.vendor` (per-item gold prices), raw samples into `probe.merchant` |
 | `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
 | `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Craft.lua` `UI_Settings.lua` | One tab each (tab width shrinks to fit when there are more than 7: `UI.TabStep`) |
@@ -48,6 +49,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `charLog` | array of strings (capped) | Snapshot steps that failed |
 | `recipes[playerGUID]` | `{ name, profs = { [professionName] = { t, id, skill, max, n, list = { [recipeID] = { n, out, qmin, qmax, learned, r = {{id,q}…}, skipped } } } } }` | Written each time a profession window is open (after its events stop for 1 s). `out` is nil for recipes that make no item; `r` holds only basic reagents; `skipped` counts optional/finishing slots. Linked/guild professions and empty lists are never saved |
 | `craftLog` | array of strings (capped) | What each recording did, or why it didn't |
+| `vendor[itemID]` | `{ p, s, t, lim }` | Merchant price per item in copper (`p` = price / `s` items per purchase), when seen, limited stock. Cheapest kept; a price over 30 days old is replaced |
+| `liveLog` | array of strings (capped) | Live-search items that got no answer, and why |
 | `probe.craft[professionName]` | `{ t, base, recipes, samples = {{id, info, schematic}…} }` | Raw `GetBaseProfessionInfo` and, for 3 recipes with reagents, raw `GetRecipeInfo` / `GetRecipeSchematic` (6 levels deep) |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |

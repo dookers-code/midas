@@ -171,19 +171,31 @@ local function refreshBuy()
   if id then
     local name = ns.ItemName(id) or ("item:" .. id)
     local l = panel.selListing
-    local need = ""
-    if it then
-      need = ("  |cffaaaaaaneed %d more, usually %s%s|r"):format(stillNeeded(it), it.max and ns.Money(it.max) or "?",
-        it.limit and (", profitable up to " .. ns.Money(it.limit)) or "")
-    end
     if l then
-      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s%s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?"), need))
+      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?")))
     else
-      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r%s"):format(name, need))
+      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
     end
   else
     panel.sel:SetText("|cff999999Click a listing, or an item on the left.|r")
   end
+
+  -- second line: the shopping list's numbers for this reagent, or what to buy from a vendor instead
+  local planText = ""
+  if it then
+    planText = ("Need %d more   usually %s%s"):format(stillNeeded(it), it.max and ns.Money(it.max) or "?",
+      it.limit and ("   profitable up to " .. ns.Money(it.limit)) or "")
+  elseif panel.plan then
+    local v = {}
+    for _, vid in ipairs(panel.plan.ids) do
+      local vit = panel.plan.items[vid]
+      if vit.vendor then
+        v[#v + 1] = ("%dx %s (%s each)"):format(vit.need, ns.ItemName(vid) or ("item " .. vid), ns.Money(vit.vendor))
+      end
+    end
+    if #v > 0 then planText = "|cff88ccffFrom a vendor:|r " .. table.concat(v, ", ") end
+  end
+  panel.planLine:SetText(planText)
 
   if not buying then
     -- Buying is switched off in Settings: just say where to buy it.
@@ -281,8 +293,10 @@ local function resolveIds()
   local rows = Q.Rows(key, ns.ItemName)
   local text = (panel.filterBox:GetText() or ""):match("^%s*(.-)%s*$")
   if panel.plan and not panel.source and text == "" then
-    local ids = {}
-    for i, id in ipairs(panel.plan.ids) do ids[i] = id end
+    local ids = {}   -- reagents a vendor sells cheaper aren't searched on the auction house
+    for _, id in ipairs(panel.plan.ids) do
+      if not panel.plan.items[id].vendor then ids[#ids + 1] = id end
+    end
     return ids
   end
   local now = time()
@@ -466,7 +480,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   end
   local larea = CreateFrame("Frame", nil, f)
   larea:SetPoint("TOPLEFT", 248, -92)
-  larea:SetPoint("BOTTOMRIGHT", -6, 104)
+  larea:SetPoint("BOTTOMRIGHT", -6, 150)   -- room below for the buy area (fixed rows, see below)
   panel.llist = UI.List(larea, {
     rowHeight = 20, rows = 26,
     build = function(row)
@@ -522,10 +536,15 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
 
   -- buy bar (bottom right)
   panel.sel = UI.Text(f, "", "GameFontHighlight")
-  panel.sel:SetPoint("BOTTOMLEFT", 252, 80)
+  panel.sel:SetPoint("BOTTOMLEFT", 252, 130)
   panel.sel:SetWidth(480)
+  panel.sel:SetWordWrap(false)   -- one line each: wrapped text with coin icons ran into the rows below
+  panel.planLine = UI.Text(f, "", "GameFontHighlightSmall")   -- shopping list: need, usual price, break-even
+  panel.planLine:SetPoint("BOTTOMLEFT", 252, 112)
+  panel.planLine:SetWidth(480)
+  panel.planLine:SetWordWrap(false)
   panel.qtyLabel = UI.Text(f, "Quantity:", "GameFontNormal")
-  panel.qtyLabel:SetPoint("BOTTOMLEFT", 252, 54)
+  panel.qtyLabel:SetPoint("BOTTOMLEFT", 252, 86)
   panel.qtyBox = UI.EditBox(f, 56, 20)
   panel.qtyBox:SetPoint("LEFT", panel.qtyLabel, "RIGHT", 10, 0)
   panel.qtyBox:SetNumeric(true)
@@ -549,11 +568,12 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     end
     if not ok then setStatus(err) end
   end)
-  panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 50)
-  panel.buyText = UI.Text(f, "", "GameFontHighlight")
-  panel.buyText:SetPoint("BOTTOMLEFT", 252, 30)
-  panel.buyText:SetWidth(480)
-  panel.buyText:SetJustifyV("BOTTOM")
+  panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 82)
+  panel.buyText = UI.Text(f, "", "GameFontHighlightSmall")
+  -- grows DOWN from under the quantity row to just above the Confirm buttons (it used to grow up over them)
+  panel.buyText:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 252, 76)
+  panel.buyText:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 30)
+  panel.buyText:SetJustifyV("TOP")
   panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function()
     if ns.S("enableBuying") then ns.Shop.Confirm(IsShiftKeyDown()) end
   end)   -- straight from the click
@@ -597,7 +617,11 @@ function ns.ShopForPlan(plan)
   UI.Select("shopping")
   if not panel.filterBox then return end
   panel.filterBox:SetText("")
-  if ns.IsAHOpen() and not ns.Live.IsActive() then
+  if #resolveIds() == 0 then   -- every reagent is cheapest at a vendor
+    panel.ids, panel.selItem, panel.selListing = {}, nil, nil
+    refreshLists()
+    setStatus(("Everything for %s is cheapest at a vendor: see below."):format(plan.title))
+  elseif ns.IsAHOpen() and not ns.Live.IsActive() then
     doSearch()
     setStatus(("Shopping for %s: green prices are at or under your max."):format(plan.title))
   else

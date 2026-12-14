@@ -8,6 +8,8 @@ local GLOBALS = {
   -- character snapshots (Chars.lua)
   "GetProfessions", "GetProfessionInfo", "GetNumSkillLines", "GetSkillLineInfo", "GetInboxNumItems",
   "GetInboxHeaderInfo", "UnitClass", "UnitRace", "UnitLevel", "GetMoney",
+  -- vendor prices (Vendor.lua)
+  "GetMerchantNumItems", "GetMerchantItemInfo", "GetMerchantItemID", "GetMerchantItemLink",
 }
 -- Container numbering differs between clients; Chars.lua reads these to find the bag and bank ids.
 local CONSTANTS = { "NUM_BAG_SLOTS", "NUM_REAGENTBAG_SLOTS", "NUM_BANKBAGSLOTS", "BANK_CONTAINER",
@@ -26,6 +28,7 @@ local NAMESPACES = {
     "GetNumBidTypes", "GetBidInfo", "GetAvailablePostCount", "CalculateCommodityDeposit", "CalculateItemDeposit" },
   C_TradeSkillUI = { "GetRecipeInfo", "GetRecipeSchematic", "GetAllRecipeIDs", "GetBaseProfessionInfo" },
   C_Container = { "GetContainerItemInfo", "GetContainerNumSlots" },
+  C_MerchantFrame = { "GetItemInfo", "GetNumJunkItems" },
   C_Item = { "GetItemInfo" },
 }
 

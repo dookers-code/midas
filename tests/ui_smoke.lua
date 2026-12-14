@@ -514,8 +514,9 @@ if cp and cp.list then
   check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff55ff55", 1, true) ~= nil)
   try("click Peacebloom", r10._scripts.OnClick, r10)
   check("the quantity box is filled with what's needed", sp.qtyBox:GetText() == "10")
-  check("the header says the need, the usual price and the break-even", sp.sel:GetText():find("need 10 more, usually", 1, true) ~= nil
-    and sp.sel:GetText():find("profitable up to", 1, true) ~= nil)
+  check("the list line says the need, the usual price and the break-even", sp.planLine:GetText():find("Need 10 more", 1, true) ~= nil
+    and sp.planLine:GetText():find("profitable up to", 1, true) ~= nil)
+  check("the header stays one short line (no list info mixed in)", not sp.sel:GetText():find("Need", 1, true))
   check("the buy line says what 10 cost now, with no warning at a good price", sp.buyText:GetText():find("10 now costs", 1, true) ~= nil
     and not sp.buyText:GetText():find("Pricier", 1, true) and not sp.buyText:GetText():find("loses money", 1, true))
 
@@ -574,6 +575,43 @@ if cp and cp.list then
     end
   end
   check("picking a group clears the recipe list", sp.plan == nil and sp.sourceBtn:GetText():find("Group:", 1, true) ~= nil)
+
+  -- a reagent a vendor sells cheaper (Vendor.lua): costed at the vendor, not searched, named under the list
+  MidasDB.vendor = { [11] = { p = 1000, s = 5, t = os.time() } }   -- item 11: AH 1500, vendor 1000 each
+  try("craft tab with a vendor price", ns.UI.Select, "craft")
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  local flask
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then flask = d end end
+  check("Craft costs the reagent at the vendor price", flask and flask.parts[2].source == "vendor" and flask.parts[2].each == 1000)
+  check("and the detail marks it vendor", (function()
+    for _, r in ipairs(cp.detail.rows) do if (r.l:GetText() or ""):find("vendor", 1, true) then return true end end
+  end)())
+  cp.detail.crafts:SetText("2")
+  local before2 = #searches
+  try("Shop for reagents with a vendor item", cp.detail.shop._scripts.OnClick, cp.detail.shop)
+  pump(clock + 30)
+  check("only the AH reagent is searched", #searches == before2 + 1 and table.concat(sp.ids, ",") == "10")
+  sp.selItem, sp.selListing = nil, nil
+  try("refresh shopping", ns.UI.Select, "shopping")
+  check("the vendor reagent is named under the list", sp.planLine:GetText():find("From a vendor", 1, true) ~= nil
+    and sp.planLine:GetText():find("4x", 1, true) ~= nil)
+  MidasDB.vendor = nil
+
+  -- Craft tab recalculates: Refresh button, and by itself when prices change while it's open
+  try("back to Craft", ns.UI.Select, "craft")
+  check("there's a Refresh button", cp.refreshBtn ~= nil)
+  check("the summary says how fresh the prices are", cp.summary:GetText():find("scanned", 1, true) ~= nil)
+  local db = MidasDB.prices["6933|1|Alliance"]
+  local savedM, savedH = db[20].m, db[20].h
+  db[20].m, db[20].h = 5000, { 5000 }   -- the Flask crashes to 50s
+  try("prices changed (a scan or live search finished)", ns.OnPricesChanged)
+  local now1
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
+  check("the open Craft tab recalculates when prices change", now1 and now1 < 0)
+  db[20].m, db[20].h = savedM, savedH
+  try("click Refresh", cp.refreshBtn._scripts.OnClick, cp.refreshBtn)
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
+  check("Refresh recalculates", now1 and now1 > 0)
 end
 
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)

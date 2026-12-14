@@ -58,7 +58,8 @@ local function showDetail(e)
   local lines = { { H .. "Buy|r  |cff999999pay at most|r" } }
   for _, p in ipairs(e.parts) do
     local note = ""
-    if p.tag == "cheap" then note = ("  |cff55ff55cheap now %s|r"):format(ns.Money(p.low))
+    if p.source == "vendor" then note = "  |cff88ccffvendor|r"
+    elseif p.tag == "cheap" then note = ("  |cff55ff55cheap now %s|r"):format(ns.Money(p.low))
     elseif p.tag == "pricey" then note = ("  |cffffaa00pricey now %s|r"):format(ns.Money(p.low)) end
     lines[#lines + 1] = { ("%dx %s%s"):format(p.q, itemName(p.id), note),
       p.each and ns.Money(p.each) or "|cffff6666no price|r" }
@@ -113,8 +114,11 @@ local function refresh()
   if not char then
     panel.summary:SetText("|cffff9900No recipes recorded yet: open a profession window.|r")
   else
-    panel.summary:SetText(("%d recipes, |cff55ff55%d profitable today|r  |cff999999prices: %s|r"):format(
-      #rows, good, key and ns.AHLabel(key) or "none yet"))
+    -- when the prices were last updated: the newest scan of this AH, so it's clear how fresh the numbers are
+    local last = key and MidasDB.lastScan and MidasDB.lastScan[key]
+    local newest = last and math.max(last.full or 0, last.quick or 0) or 0
+    panel.summary:SetText(("%d recipes, |cff55ff55%d profitable today|r  |cff999999%s prices, scanned %s|r"):format(
+      #rows, good, key and ns.AHLabel(key) or "no", newest > 0 and ns.Ago(newest) or "never"))
   end
   panel.profBtn:SetText((panel.prof or "All professions") .. " v")
   for _, h in ipairs(panel.heads) do
@@ -122,9 +126,17 @@ local function refresh()
     h.text:SetText(h.label .. arrow)
   end
 end
+-- When the numbers are recalculated: opening the tab, the Refresh button, and whenever they could have
+-- changed while it's open: a profession window recorded recipes, a merchant was read (vendor prices), or a
+-- scan / live search updated prices (ns.OnPricesChanged is shared with the Prices tab, so it's chained).
 ns.OnCraftsChanged = function()
   local p = UI.panels.craft
   if p and p.frame and p.frame:IsShown() then refresh() end
+end
+local previousPricesChanged = ns.OnPricesChanged
+ns.OnPricesChanged = function(...)
+  if previousPricesChanged then previousPricesChanged(...) end
+  ns.OnCraftsChanged()
 end
 
 local function pickProfession(anchor)
@@ -148,9 +160,11 @@ UI.RegisterPanel("craft", "Craft", function(f)
   panel.known:SetScript("OnClick", function(self) panel.knownOnly = self:GetChecked() and true or false; refresh() end)
   local kl = UI.Text(f, "Known only", "GameFontNormal")
   kl:SetPoint("LEFT", panel.known, "RIGHT", 2, 0)
+  panel.refreshBtn = UI.Button(f, "Refresh", 76, 22, function() refresh() end)
+  panel.refreshBtn:SetPoint("TOPRIGHT", -10, -10)
   panel.summary = UI.Text(f, "", "GameFontHighlightSmall")
   panel.summary:SetPoint("LEFT", kl, "RIGHT", 16, 0)
-  panel.summary:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  panel.summary:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -8, 0)
 
   -- list headers: click to sort, click again to flip
   panel.heads = {}

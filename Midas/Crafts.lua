@@ -185,8 +185,9 @@ end
 --   cost    = every reagent at its value x the amount needed
 --   sale    = the product's value x how many one craft makes (average of min and max), minus the AH cut
 --   profit  = sale - cost (at market value), margin = profit / cost; both nil when a price is missing
---   parts   = { { id, q, each, low, tag } }: each = market value, low = lowest listing now,
---             tag = "pricey" (now well above market) or "cheap" (now well below), for the buy list
+--   parts   = { { id, q, each, low, tag, vendor, source } }: each = market value, low = lowest listing now,
+--             tag = "pricey" (now well above market) or "cheap" (now well below), for the buy list;
+--             vendor = a merchant's price (Vendor.lua), and when that's cheaper: each = vendor, source = "vendor"
 --   missing = reagent ids without a price
 -- Buying and selling guidance, so you don't overpay or sell into a crashed market:
 --   value / low = the product's market value / lowest listing now (one item)
@@ -219,6 +220,15 @@ function R.Evaluate(recipe, db, now)
     local each = R.ItemValue(db, r.id)
     local low = lowest(db, r.id)
     local part = { id = r.id, q = r.q, each = each, low = low }
+    -- a merchant sells it for less than the auction house (Vendor.lua): buy it there
+    local v = MidasDB.vendor and MidasDB.vendor[r.id]
+    if v and v.p and v.p > 0 then
+      part.vendor = v.p
+      if not each or v.p <= each then
+        each, low = v.p, nil
+        part.each, part.low, part.source = v.p, nil, "vendor"
+      end
+    end
     if each and low then
       if low > each * R.PRICEY and (low - each) * r.q >= R.MIN_GAP then
         part.tag = "pricey"
@@ -332,7 +342,8 @@ function R.ShoppingPlan(e, crafts)
   for _, p in ipairs(e.parts or {}) do
     local it = plan.items[p.id]
     if not it then
-      it = { need = 0, max = p.each, bought = 0 }
+      -- vendor = the merchant's price when that's where it's cheapest: no auction house search needed
+      it = { need = 0, max = p.each, bought = 0, vendor = (p.source == "vendor") and p.each or nil }
       plan.items[p.id] = it
       plan.ids[#plan.ids + 1] = p.id
     end
