@@ -29,7 +29,7 @@ yet seen working in the client. **Idea** = not built.
 | **Groups** | Named groups of items and **saved searches**; add from Prices results, bags (picker), pasted names/ids/links | Verified |
 | **Shopping** | Pick a group or filter, press Search: every listing of every item appears, best deals first. Click a listing, choose quantity, **Buy**, then **Confirm** (two clicks). Price guard: Confirm needs Shift if the quote is >10% above the listings you saw | Verified for stackable items; single-auction buying is **untested** |
 | **Post** | Pick an item from your bags, see the cheapest listings, set quantity / price / duration, see deposit and what you net, post. Warnings (popup) for: price below vendor, net below vendor after the AH cut, far below market (default 30%), under half the cheapest listing | Verified (stackable items and single items) |
-| **My auctions** | Your listings with undercut status, Cancel per row | Listing Verified; **Cancel untested** |
+| **My auctions** | Your listings with **repost advice** per auction (`Post.RepostAdvice`): *repost at X* when repricing gains at least 5s and more than the deposit a cancel forfeits, *wait (dump)* when someone sells far under the usual price, *leave it* for small undercuts or when matching would go under your crafting break-even, *lowest*, *sold*; repost first, hover for the reasoning; Cancel per row | Listing Verified; advice Simulated (checked against your 5 real auctions); **Cancel untested** |
 | **Settings** | undercut, stale hours, price guard, low-price warning %, buying on/off, coin icons, tooltip on/off, purchase-quote diagnostic | Verified |
 | **AH tab** | A "Midas" tab on the auction house frame that docks the window over it | Verified (position/growth tweak Simulated) |
 
@@ -87,7 +87,7 @@ yet seen working in the client. **Idea** = not built.
 ## Roadmap / ideas
 Roughly in the order they would be most useful. None of these are built.
 
-1. **Cancel + repost undercut auctions** (verify Cancel first; then "cancel all undercut" as separate clicks, since
+1. **Cancel + repost undercut auctions**: the advice per auction is built (My auctions). Still to do: verify Cancel, then a repost step (since
    protected calls need one real click each).
 2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
    group and post it item by item with one click each.

@@ -705,6 +705,44 @@ if pp and pp.postBtn then
   check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not (pp.CalcText()):find("Craft profit", 1, true))
 end
 
+-- My auctions: repost advice per auction (Post.RepostAdvice), what to do first at the top
+
+do
+  local db = MidasDB.prices["6933|1|Alliance"]
+  db[10].q, db[11].q = 70, 40
+  local savedOwned, savedDeposit = API.GetOwnedAuctions, API.CalculateCommodityDeposit
+  API.GetOwnedAuctions = function() return {
+    { auctionID = 101, itemKey = { itemID = 10 }, quantity = 5, buyoutAmount = db[10].m },     -- tied for lowest
+    { auctionID = 102, itemKey = { itemID = 11 }, quantity = 3, buyoutAmount = 5000 },          -- far above 1500
+    { auctionID = 103, itemKey = { itemID = 10 }, quantity = 2, buyoutAmount = 960, status = 1 }, -- sold
+    { auctionID = 104, itemKey = { itemID = 11 }, quantity = 1, buyoutAmount = 1550 },          -- 50c over: leave
+  } end
+  API.CalculateCommodityDeposit = function(id, dur, qty) return 20 * qty end
+  local cancelled = {}
+  local savedCancel = API.CancelAuction
+  API.CancelAuction = function(id) cancelled[#cancelled + 1] = id end
+  try("my auctions tab", ns.UI.Select, "auctions")
+  local apn = ns.AuctionsPanel
+  local data = apn and apn.data or {}
+  local verdicts = {}
+  for _, d in ipairs(data) do verdicts[d.auctionID] = d.advice.verdict end
+  check("far above everyone: repost", verdicts[102] == "repost")
+  check("tied for the lowest: lowest", verdicts[101] == "lowest")
+  check("50c over on a cheap item: leave it", verdicts[104] == "leave")
+  check("sold: sold", verdicts[103] == "sold")
+  check("the repost is listed first", data[1] and data[1].auctionID == 102)
+  local summaryText = apn and apn.summary:GetText() or ""
+  check("the summary counts what to do", summaryText:find("1 to repost", 1, true) and summaryText:find("1 sold", 1, true))
+  local firstRow = apn and apn.list.rows[1]
+  check("the first row shows the repost advice", firstRow and firstRow.status:GetText():find("repost", 1, true) ~= nil)
+  if firstRow then
+    try("hover the repost row", firstRow._scripts.OnEnter, firstRow)
+    try("click its Cancel", firstRow.cancel._scripts.OnClick, firstRow.cancel)
+    check("Cancel cancels exactly that auction", cancelled[#cancelled] == 102)
+  end
+  API.GetOwnedAuctions, API.CalculateCommodityDeposit, API.CancelAuction = savedOwned, savedDeposit, savedCancel
+end
+
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
 local step = ns.UI.TabStep(780, #ns.UI.order)
 check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)
