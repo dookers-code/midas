@@ -376,9 +376,16 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("price suggested just under the cheapest listing (480 minus the 1c default undercut)", ns.Post.ParseMoney(pp.priceBox:GetText()) == 479)
   check("no warning for a sane price", pp.warn:GetText() == "")
   check("cost block: labels and amounts are separate aligned columns with matching line counts",
-    pp.calcL:GetText():find("Total if all sell", 1, true) ~= nil and pp.calcL:GetText():find("Deposit", 1, true) ~= nil
-    and pp.calcL:GetText():find("After 5% cut", 1, true) ~= nil
-    and select(2, pp.calcL:GetText():gsub("\n", "\n")) == select(2, pp.calcR:GetText():gsub("\n", "\n")))
+    (pp.CalcText()):find("Total if all sell", 1, true) ~= nil and (pp.CalcText()):find("Deposit", 1, true) ~= nil
+    and (pp.CalcText()):find("After 5% cut", 1, true) ~= nil
+    and select(2, (pp.CalcText()):gsub("\n", "\n")) == select(2, select(2, pp.CalcText()):gsub("\n", "\n")))
+  check("every amount sits on its own row (multi-line text showed only its first line in game)", (function()
+    for i = 1, 3 do
+      local r = pp.calcRows[i].r:GetText() or ""
+      if r == "" or r:find("\n", 1, true) then return false end
+    end
+    return true
+  end)())
 
   -- a sane post goes straight through, with the protected call first
   ahQueried = {}
@@ -684,18 +691,18 @@ if pp and pp.postBtn then
   for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 10 then brow = row end end
   if brow then try("select the crafted item", brow._scripts.OnClick, brow) end
   pump(clock + 30)
-  check("Post shows that you craft it, with the cost and break-even",
-    pp.craftInfo:GetText():find("You craft this", 1, true) ~= nil and pp.craftInfo:GetText():find("break-even", 1, true) ~= nil)
+  check("Post shows the break-even first, then what it costs to craft",
+    pp.craftInfo:GetText():find("^|cffffd100Break%-even") ~= nil and pp.craftInfo:GetText():find("crafted", 1, true) ~= nil)
   pp.qtyBox:SetText("10"); pp.priceBox:SetText("5s")      -- 5s each: under the ~15.8s break-even
   check("a price under the crafting cost gets a warning", pp.warn:GetText():find("Under what it costs you to craft", 1, true) ~= nil)
-  check("the cost block adds profit vs craft cost (negative here)", pp.calcL:GetText():find("Craft profit", 1, true) ~= nil
-    and pp.calcR:GetText():find("|cffff6666-", 1, true) ~= nil)
+  check("the cost block adds profit vs craft cost (negative here)", (pp.CalcText()):find("Craft profit", 1, true) ~= nil
+    and select(2, pp.CalcText()):find("|cffff6666-", 1, true) ~= nil)
   pp.priceBox:SetText("20s")
   check("over break-even: no craft warning, and a green profit", not pp.warn:GetText():find("Under what it costs", 1, true)
-    and pp.calcR:GetText():find("|cff55ff55", 1, true) ~= nil)
+    and select(2, pp.CalcText()):find("|cff55ff55", 1, true) ~= nil)
   MidasDB.recipes = nil
   try("select it again", brow._scripts.OnClick, brow)
-  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not pp.calcL:GetText():find("Craft profit", 1, true))
+  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not (pp.CalcText()):find("Craft profit", 1, true))
 end
 
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
