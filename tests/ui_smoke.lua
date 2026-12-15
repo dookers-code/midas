@@ -624,6 +624,58 @@ if cp and cp.list then
   check("Refresh recalculates", now1 and now1 > 0)
 end
 
+-- Crafting queue: queue from the Craft tab, reagents added up against your bags, count down on a craft, shop
+local qw = ns.QueueWindow
+if cp and cp.list and qw then
+  ns.Queue.Clear()
+  local inBags = { [10] = 5 }
+  local savedCount = C_Item.GetItemCount
+  C_Item.GetItemCount = function(id) return inBags[id] or 0 end
+  try("craft tab for the queue", ns.UI.Select, "craft")
+  local function clickRecipe(name)
+    for _, row in ipairs(cp.list.rows) do
+      local d = rawget(row, "data")
+      if d and d.name == name then try("select " .. name, row._scripts.OnClick, row); return true end
+    end
+  end
+  clickRecipe("Flask"); cp.detail.crafts:SetText("2")
+  try("queue 2 Flasks", cp.detail.queue._scripts.OnClick, cp.detail.queue)
+  check("queueing opens the window", qw.frame and qw.frame._shown == true)
+  clickRecipe("Snack"); cp.detail.crafts:SetText("3")
+  try("queue 3 Snacks", cp.detail.queue._scripts.OnClick, cp.detail.queue)
+  check("the Craft tab's Queue button counts crafts", cp.queueBtn:GetText() == "Queue (5)")
+  local s = qw.data
+  check("both recipes are listed", s and #s.entries == 2 and s.entries[1].e.name == "Flask" and s.entries[2].n == 3)
+  local r = {}
+  for _, x in ipairs(s.reagents) do r[x.id] = x end
+  -- Flask x2: 10 of item 10, 4 of item 11; Snack x3: 3 of item 10
+  check("reagents added up across recipes", r[10].need == 13 and r[11].need == 4)
+  check("what's in the bags comes off", r[10].have == 5 and r[10].buy == 8)
+  check("totals are shown", qw.totalsR:GetText():find("|cff55ff55+", 1, true) ~= nil)
+
+  -- + and -, then a finished craft counts down
+  try("+ on Flask", qw.entries.rows[1].plus._scripts.OnClick, qw.entries.rows[1].plus)
+  check("+ adds a craft", ns.Queue.List()[1].n == 3)
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 1)   -- recipe 1 is the Flask
+  check("crafting a Flask takes one off", ns.Queue.List()[1].n == 2)
+
+  -- Shop for missing: only what's still needed goes to the Shopping tab
+  try("Shop for missing", qw.shop._scripts.OnClick, qw.shop)
+  check("Shopping opens with the queue's list", ns.UI.current == "shopping" and sp.plan and sp.plan.title:find("crafting queue", 1, true))
+  check("with only the missing amounts", sp.plan.items[10].need == 8 and sp.plan.items[11].need == 4)
+  pump(clock + 30)
+
+  -- remove and clear
+  try("remove Snack", qw.entries.rows[2].remove._scripts.OnClick, qw.entries.rows[2].remove)
+  check("x removes an entry", #ns.Queue.List() == 1)
+  try("clear", qw.clear._scripts.OnClick, qw.clear)
+  check("Clear empties the queue and says how to fill it", #ns.Queue.List() == 0 and qw.empty._shown == true)
+  check("an empty queue can't shop", qw.shop:IsEnabled() == false or qw.data.plan == nil)
+  try("/midas queue", _G.SlashCmdList.MIDAS, "queue")
+  check("/midas queue toggles the window", qw.frame._shown == false)
+  C_Item.GetItemCount = savedCount
+end
+
 -- Post tab: posting something you craft shows what it cost to make, the break-even, and profit vs that cost.
 -- "Bad Idea" (recorded above) makes item 10 from 1x item 11 (usual 1500): break-even 1500 / 0.95 = 1579 each.
 if pp and pp.postBtn then

@@ -31,6 +31,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
 | `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
 | `Vendor.lua` | Vendor prices: reads an open merchant into `MidasDB.vendor` (per-item gold prices), raw samples into `probe.merchant` |
+| `Queue.lua` | Crafting queue (`MidasDB.queue[guid]`): add/set/clear, `Summary` (reagents added up vs bags, today's cost, sale, profit, a shopping list of what's missing), counts down on `UNIT_SPELLCAST_SUCCEEDED` |
+| `UI_Queue.lua` | The crafting queue window (its own movable frame, not a tab) |
 | `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
 | `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Craft.lua` `UI_Settings.lua` | One tab each (tab width shrinks to fit when there are more than 7: `UI.TabStep`) |
@@ -51,6 +53,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `craftLog` | array of strings (capped) | What each recording did, or why it didn't |
 | `vendor[itemID]` | `{ p, s, t, lim }` | Merchant price per item in copper (`p` = price / `s` items per purchase), when seen, limited stock. Cheapest kept; a price over 30 days old is replaced |
 | `liveLog` | array of strings (capped) | Live-search items that got no answer, and why |
+| `queue[playerGUID]` | `{ { id = recipeID, prof, n }, ... }` | The crafting queue, in order; `n` crafts left |
+| `queueLog` | array of strings (capped) | Crafts that counted down the queue |
 | `probe.craft[professionName]` | `{ t, base, recipes, samples = {{id, info, schematic}…} }` | Raw `GetBaseProfessionInfo` and, for 3 recipes with reagents, raw `GetRecipeInfo` / `GetRecipeSchematic` (6 levels deep) |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |

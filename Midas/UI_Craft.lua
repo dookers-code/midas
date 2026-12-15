@@ -171,9 +171,14 @@ UI.RegisterPanel("craft", "Craft", function(f)
   kl:SetPoint("LEFT", panel.known, "RIGHT", 2, 0)
   panel.refreshBtn = UI.Button(f, "Refresh", 76, 22, function() refresh() end)
   panel.refreshBtn:SetPoint("TOPRIGHT", -10, -10)
+  panel.queueBtn = UI.Button(f, "Queue (0)", 84, 22, function()
+    if ns.QueueWindow then ns.QueueWindow.Toggle() end
+  end)
+  panel.queueBtn:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -6, 0)
+  if ns.Queue then panel.queueBtn:SetText(("Queue (%d)"):format(ns.Queue.Count())) end
   panel.summary = UI.Text(f, "", "GameFontHighlightSmall")
   panel.summary:SetPoint("LEFT", kl, "RIGHT", 16, 0)
-  panel.summary:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -8, 0)
+  panel.summary:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -96, 0)   -- leaves room for Queue (N)
 
   -- list headers: click to sort, click again to flip
   panel.heads = {}
@@ -275,11 +280,21 @@ UI.RegisterPanel("craft", "Craft", function(f)
   det.crafts:SetPoint("LEFT", cl, "RIGHT", 8, 0)
   det.crafts:SetNumeric(true)
   det.crafts:SetText("1")
-  det.shop = UI.Button(det, "Shop for reagents", 150, 22, function()
-    local sel
-    for _, r in ipairs(panel.data) do if r.id == panel.selected then sel = r end end
+  local function selected()
+    for _, r in ipairs(panel.data) do if r.id == panel.selected then return r end end
+  end
+  det.shop = UI.Button(det, "Shop for reagents", 130, 22, function()
+    local sel = selected()
     if not sel or not ns.ShopForPlan then return end
     ns.ShopForPlan(R.ShoppingPlan(sel, det.crafts:GetText()))
   end)
   det.shop:SetPoint("BOTTOMRIGHT", -10, 10)
+  -- add N crafts of this recipe to the crafting queue (its own window: Queue button at the top)
+  det.queue = UI.Button(det, "Queue", 62, 22, function()
+    local sel = selected()
+    if not sel or not ns.Queue then return end
+    ns.Queue.Add(sel.id, sel.prof, det.crafts:GetText())
+    if ns.QueueWindow then ns.QueueWindow.Show() end
+  end)
+  det.queue:SetPoint("RIGHT", det.shop, "LEFT", -6, 0)
 end, refresh)
