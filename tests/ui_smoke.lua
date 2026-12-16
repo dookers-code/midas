@@ -72,6 +72,7 @@ _G.CreateFrame = function(kind, _, parent, template)
   return f
 end
 _G.UIParent = newFrame()
+_G.AuctionHouseFrame = newFrame()   -- shown: tabs that live on the AH dock onto it
 _G.CreateFont = function(name) local f = newFrame(); _G[name] = f; return f end
 _G.GameTooltip, _G.ItemRefTooltip = newFrame(), newFrame()
 _G.UISpecialFrames, _G.SlashCmdList = {}, {}
@@ -819,7 +820,7 @@ do
     try("click Repost next", apn.repostBtn._scripts.OnClick, apn.repostBtn)
     local pp = ns.PostPanel
     check("Repost next opens the Post tab on that item", ns.UI.current == "post" and pp.sel and pp.sel.id == 11)
-    check("the Post tab shows it's waiting to be reposted", pp.title:GetText():find("to repost: 3", 1, true) ~= nil)
+    check("the Post tab shows it's waiting to be reposted", pp.repostInfo:GetText():find("To repost: 3", 1, true) ~= nil)
     check("the price box starts at the advised price", e and ns.Post.ParseMoney(pp.priceBox:GetText()) == e.price)
     check("items to repost come first in the bag list", pp.view[1] and pp.view[1].id == 11)
     -- a finished post of those 3 clears the entry
@@ -865,6 +866,33 @@ do
   check("nothing was bought or quoted", #purchases == buysBefore)
   sp.source = nil
 end
+
+-- the tab split: AH work on the AH's Midas tab, the rest in the /midas window, Craft in both
+local function names(t) return table.concat(t, ",") end
+check("AH tabs", names(ns.UI.Tabs("ah")) == "scan,shopping,post,auctions,craft")
+check("/midas window tabs", names(ns.UI.Tabs("window")) == "prices,groups,craft,settings")
+ns.UI.Undock(true)
+ns.UI.last.window = "settings"   -- not Craft: showing it again would redraw it for the layout report
+ns.UI.Toggle()
+check("/midas opens on the last window tab", not ns.UI.docked and ns.UI.current == "settings")
+ns.UI.Select("groups")
+ns.UI.Select("shopping")
+check("an AH tab from the window docks onto the open AH", ns.UI.docked and ns.UI.current == "shopping")
+ns.UI.Select("prices")
+check("a window tab from the AH undocks", not ns.UI.docked and ns.UI.current == "prices")
+ns.UI.Dock(_G.AuctionHouseFrame)
+check("the AH's Midas tab reopens the last AH tab", ns.UI.current == "shopping")
+check("window tabs are hidden while docked", ns.UI.panels.prices.tab:IsShown() == false and ns.UI.panels.scan.tab:IsShown())
+ns.UI.Undock(true)
+_G.AuctionHouseFrame:Hide()
+local printed
+local oldPrint = ns.Print
+ns.Print = function(m) printed = m end
+ns.UI.Toggle()
+ns.UI.Select("post")
+check("an AH tab with the AH closed: says so, stays put", not ns.UI.docked and ns.UI.current ~= "post" and printed and printed:find("auction house", 1, true))
+ns.Print = oldPrint
+_G.AuctionHouseFrame:Show()
 
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
 local step = ns.UI.TabStep(780, #ns.UI.order)

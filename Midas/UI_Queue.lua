@@ -179,7 +179,6 @@ local function build()
   win.shop = UI.Button(f, "Shop for missing", 150, 24, function()
     local s = win.data or summary()
     if s.plan and ns.ShopForPlan then
-      if ns.UI.Frame and not (ns.UI.Frame() and ns.UI.Frame():IsShown()) then ns.UI.Toggle() end
       ns.ShopForPlan(s.plan)
     end
   end)
