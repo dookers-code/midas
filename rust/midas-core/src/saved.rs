@@ -59,6 +59,43 @@ pub struct MidasDb {
     pub server_id: Option<serde_json::Value>,
     /// Character snapshots (`Midas/Chars.lua`): player GUID -> what that character owns.
     pub chars: HashMap<String, CharRec>,
+    /// The ledger (`Midas/Ledger.lua`): player GUID -> buys, posts, cancels and sales, oldest first.
+    pub ledger: HashMap<String, Vec<LedgerEntry>>,
+}
+
+/// One ledger entry. Money is in copper; most fields only exist for some kinds, hence all the `Option`s.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct LedgerEntry {
+    /// When it happened (a sale: when its mail was sent).
+    pub t: i64,
+    /// `"buy"`, `"post"`, `"cancel"` or `"sale"`.
+    #[serde(rename = "k")]
+    pub kind: String,
+    /// The item ID; a sale of an item Midas never saw has only a name.
+    pub id: Option<ItemId>,
+    #[serde(rename = "n")]
+    pub name: Option<String>,
+    #[serde(rename = "q")]
+    pub qty: Option<u32>,
+    /// Unit price.
+    #[serde(rename = "u")]
+    pub unit: Option<u64>,
+    /// Total: what a buy cost, a post's value, a sale's amount before the AH cut.
+    #[serde(rename = "tot")]
+    pub total: Option<u64>,
+    #[serde(rename = "dep")]
+    pub deposit: Option<u64>,
+    /// The AH's cut of a sale.
+    pub cut: Option<u64>,
+    /// What a sale's mail paid (amount - cut + deposit back).
+    pub net: Option<u64>,
+    /// A post's duration index (1/2/3).
+    #[serde(rename = "dur")]
+    pub duration: Option<u32>,
+    pub ah: Option<String>,
+    /// A single-item buy with no success event to confirm it.
+    pub unsure: bool,
 }
 
 /// One character's snapshot. Each place (bags, bank, mail, auctions) is as it was the last time the
@@ -526,6 +563,30 @@ MidasDB = {
 ["updated"] = 5000,
 },
 },
+["ledger"] = {
+["Player-6933-00AA"] = {
+{
+["k"] = "buy",
+["id"] = 2447,
+["n"] = "Peacebloom",
+["q"] = 20,
+["tot"] = 940000,
+["u"] = 47000,
+["t"] = 5000,
+["ah"] = "6933|1|Alliance",
+},
+{
+["k"] = "sale",
+["n"] = "Unknown Thing",
+["q"] = 1,
+["tot"] = 900,
+["cut"] = 45,
+["dep"] = 10,
+["net"] = 865,
+["t"] = 6000,
+},
+},
+},
 ["probe"] = {
 ["anything"] = "ignored",
 },
@@ -620,6 +681,22 @@ MidasDB = {
         assert_eq!(c.profs[0].rank, Some(300));
         assert_eq!(c.seen["bags"], 5000);
         assert_eq!(c.account, "", "parse() alone doesn't know the account");
+    }
+
+    #[test]
+    fn ledger_entries() {
+        let db = sample();
+        let l = &db.ledger["Player-6933-00AA"];
+        assert_eq!(l.len(), 2);
+        assert_eq!(
+            (l[0].kind.as_str(), l[0].id, l[0].qty, l[0].total),
+            ("buy", Some(2447), Some(20), Some(940000))
+        );
+        assert_eq!(
+            (l[1].id, l[1].name.as_deref(), l[1].net),
+            (None, Some("Unknown Thing"), Some(865))
+        );
+        assert!(!l[0].unsure);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! - [`data`]: searchable rows per item, price history, and the search itself
 //! - [`archive`]: the scan archive `midas.sqlite` (read history, add new scans)
 //! - [`portal`]: what the portal page asks for (item details, groups, scans, logs), ready to send as JSON
+//! - [`ledger`]: the ledger (buys, posts, sales) archived in SQLite, and money in and out per item
 //! - [`chars`]: the character pages (gold, item value, "where is my item?") from `MidasDB.chars`
 
 // `pub mod prices;` tells the compiler "there is a module called `prices`, its code is in
@@ -17,6 +18,7 @@
 pub mod archive;
 pub mod chars;
 pub mod data;
+pub mod ledger;
 pub mod portal;
 pub mod prices;
 pub mod query;

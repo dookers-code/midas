@@ -86,6 +86,7 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .tile { padding: 12px 14px; }
 .tile .k { color: var(--text-2); font-size: 12.5px; }
 .tile .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.money.neg { color: var(--bad, #c0392b); }
 .tile .h { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .section { margin-bottom: 18px; }
 .section > .card { padding: 14px; }
@@ -131,6 +132,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
     <nav id="nav">
       <a href="#/items" data-v="items">Items</a>
       <a href="#/chars" data-v="chars" id="navChars" hidden>Characters</a>
+      <a href="#/ledger" data-v="ledger" id="navLedger" hidden>Ledger</a>
       <a href="#/groups" data-v="groups">Groups</a>
       <a href="#/scans" data-v="scans">Scans</a>
       <a href="#/logs" data-v="logs">Logs</a>
@@ -191,6 +193,14 @@ function moneyText(c) {
   const g = Math.floor(c / 10000), sv = Math.floor(c / 100) % 100, cp = c % 100;
   return (g ? g.toLocaleString() + "g " : "") + (g || sv ? sv + "s " : "") + cp + "c";
 }
+// Money that can go below zero (the ledger's net): a minus sign in front of the usual coins.
+function signedMoney(c) {
+  if (c == null || c >= 0) return money(c);
+  const el = money(-c);
+  el.prepend("−");
+  el.classList.add("neg");
+  return el;
+}
 function ago(t) {
   if (!t) return "–";
   const d = Date.now() / 1000 - t;
@@ -237,7 +247,7 @@ window.addEventListener("hashchange", render);
 // The desktop app tells the page when the game wrote new data (/reload, logout), so it redraws by itself.
 if (window.__TAURI__) window.__TAURI__.event.listen("data-changed", () => render());
 // Character pages exist only in the desktop app (the Python portal has no /api/chars).
-if (window.__TAURI__) document.getElementById("navChars").hidden = false;
+if (window.__TAURI__) for (const id of ["navChars", "navLedger"]) document.getElementById(id).hidden = false;
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();
@@ -254,7 +264,7 @@ async function render() {
     await loadState();
     if (my !== renderSeq) return;
     const warn = S.state.warnings.map(w => h("div", { class: "warn" }, w));
-    const view = { items: viewItems, item: viewItem, chars: viewChars, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
+    const view = { items: viewItems, item: viewItem, chars: viewChars, ledger: viewLedger, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
     const node = await view(r, my);
     if (node && my === renderSeq) main.replaceChildren(...warn, node);
   } catch (e) {
@@ -505,6 +515,60 @@ async function viewChars(r, my) {
     h("div", { class: "section charcards" }, v.chars.map(charCard)),
     h("div", { class: "section" }, h("h2", null, "Gold over time"), h("div", { class: "card" }, chart)),
     h("div", { class: "section" }, h("h2", null, "Where is it?"), h("div", { class: "search" }, q), results));
+}
+
+const KIND = { buy: "Bought", post: "Posted", cancel: "Cancelled", sale: "Sold" };
+async function viewLedger(r, my) {
+  const v = await api("/api/ledger");
+  if (my !== renderSeq) return null;
+  document.title = "Ledger · Midas";
+  if (!v.entries.length) return h("div", { class: "empty" }, "Nothing in the ledger yet: buy, post or sell with Midas, then /reload.");
+  const t = v.totals;
+  const tiles = h("div", { class: "tiles" },
+    [["Spent", money(t.spent), `${fmtNum(t.bought)} items bought`], ["Deposits", money(t.deposits), `${fmtNum(t.posted)} items posted`],
+     ["Received", money(t.received), `${fmtNum(t.sold)} sold, after a ${moneyText(t.cut)} AH cut`], ["Net", signedMoney(t.net), "received − spent − deposits"]]
+      .map(([k, val, hint]) => h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, val), h("div", { class: "h" }, hint))));
+
+  // Per day, by your own calendar day (the day boundary depends on the time zone, so the page groups them).
+  const days = new Map();
+  for (const e of v.entries) {
+    const d = new Date(e.t * 1000), key = d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+    const day = days.get(key) || { spent: 0, deposits: 0, received: 0 };
+    if (e.kind === "buy") day.spent += e.total || 0;
+    if (e.kind === "post") day.deposits += e.deposit || 0;
+    if (e.kind === "sale") day.received += e.net ?? Math.max(0, (e.total || 0) - (e.cut || 0) + (e.deposit || 0));
+    days.set(key, day);
+  }
+  const byDay = h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Day"), h("th", { class: "num" }, "Spent"), h("th", { class: "num" }, "Deposits"), h("th", { class: "num" }, "Received"), h("th", { class: "num" }, "Net"))),
+    h("tbody", null, [...days].slice(0, 30).map(([k, d]) => h("tr", null, h("td", null, k), h("td", { class: "num" }, money(d.spent)),
+      h("td", { class: "num" }, money(d.deposits)), h("td", { class: "num" }, money(d.received)), h("td", { class: "num" }, signedMoney(d.received - d.spent - d.deposits))))));
+
+  const label = x => h("span", null, x.name || "Unknown item", x.id ? h("span", { class: "id" }, x.id) : null);
+  const byItem = h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Item"), h("th", { class: "num" }, "Bought"), h("th", { class: "num" }, "Spent"), h("th", { class: "num" }, "Sold"), h("th", { class: "num" }, "Received"), h("th", { class: "num" }, "Net"))),
+    h("tbody", null, v.items.map(i => h("tr", { class: i.id ? "link" : null, onclick: i.id ? () => go("#/item/" + i.id) : null },
+      h("td", null, label(i)), h("td", { class: "num" }, fmtNum(i.bought)), h("td", { class: "num" }, money(i.spent)),
+      h("td", { class: "num" }, fmtNum(i.sold)), h("td", { class: "num" }, money(i.received)), h("td", { class: "num" }, signedMoney(i.net))))));
+
+  const shown = v.entries.slice(0, 200);
+  const recent = h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Who"), h("th", null, "What"), h("th", null, "Item"), h("th", { class: "num" }, "Count"), h("th", { class: "num" }, "Each"), h("th", { class: "num" }, "Total"), h("th", null, "Notes"))),
+    h("tbody", null, shown.map(e => h("tr", null,
+      h("td", null, when(e.t)), h("td", { class: "sub" }, e.char), h("td", null, KIND[e.kind] || e.kind), h("td", null, label(e)),
+      h("td", { class: "num" }, fmtNum(e.qty)), h("td", { class: "num" }, money(e.unit ?? (e.total != null && e.qty ? e.total / e.qty : null))),
+      h("td", { class: "num" }, money(e.total)),
+      h("td", { class: "sub" }, [e.kind === "sale" ? `AH cut ${moneyText(e.cut)}, mail paid ${moneyText(e.net)}` : null,
+        e.kind === "post" && e.deposit != null ? `deposit ${moneyText(e.deposit)}` : null,
+        e.unsure ? "not confirmed by the game" : null].filter(Boolean).join(" · "))))));
+
+  return h("div", null,
+    h("p", { class: "sub", style: "margin-top:0" }, "Money in and out from what Midas recorded. What you paid for items you still hold counts as spent until they sell."),
+    tiles,
+    h("div", { class: "section" }, h("h2", null, "By day"), h("div", { class: "card flush" }, byDay)),
+    h("div", { class: "section" }, h("h2", null, "By item"), h("div", { class: "card flush" }, byItem)),
+    h("div", { class: "section" }, h("h2", null, "Recent", h("span", { class: "muted", style: "font-weight:400" }, ` · ${shown.length} of ${v.entries.length}`)),
+      h("div", { class: "card flush" }, recent)));
 }
 
 async function viewGroups(r, my) {

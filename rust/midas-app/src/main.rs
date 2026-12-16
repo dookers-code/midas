@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use midas_core::chars::{CharsView, WhereRow};
 use midas_core::data::{ArchiveMode, ScanInfo, SearchResult};
+use midas_core::ledger::LedgerView;
 use midas_core::portal::{self, GroupsView, ItemView, Logs, Portal, StateView};
 use midas_core::{archive, saved};
 // `Emitter` and `Manager` are traits: importing them is what makes `app.emit(...)` and `app.state()`
@@ -103,6 +104,11 @@ async fn chars(portal: State<'_, Shared>) -> Result<CharsView, String> {
     Ok(lock(&portal)?.current().chars())
 }
 
+#[tauri::command]
+async fn ledger(portal: State<'_, Shared>) -> Result<LedgerView, String> {
+    Ok(lock(&portal)?.current().ledger())
+}
+
 /// "Where is it?" (`where` is a Rust keyword, hence the name).
 #[tauri::command]
 async fn holdings(
@@ -172,7 +178,7 @@ fn main() {
         })
         // `generate_handler!` lists the commands the page may call by name.
         .invoke_handler(tauri::generate_handler![
-            state, search, item, groups, scans, logs, chars, holdings, reload
+            state, search, item, groups, scans, logs, chars, holdings, ledger, reload
         ])
         // `generate_context!` is a macro that reads tauri.conf.json at compile time and bakes the
         // settings and the page (everything in ui/) into the program.
