@@ -289,6 +289,7 @@ local function done()
   local msg = ("Posted %d x %s at %s each. If all sell: %s (about %s after the %d%% AH cut)."):format(
     qty, name, ns.Money(unit), ns.Money(total), ns.Money(net), math.floor(cut * 100 + 0.5))
   log("posted: " .. msg)
+  if ns.Ledger then pcall(ns.Ledger.Posted, state.itemID, name, qty, unit, state.deposit, state.duration) end
   token = token + 1
   set({ step = "done", message = msg, name = name, itemID = state.itemID, qty = qty, unit = unit, total = total, net = net })
 end
@@ -327,7 +328,8 @@ function P.Submit(spec)
   end
   -- NOTE: this client's post calls return `false` even when the post succeeds (verified in game), so the
   -- return value says nothing. Success is judged below by the items leaving the bags / the server's reply.
-  set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind })
+  set({ step = "posting", itemID = spec.itemID, name = spec.name, qty = qty, unit = unit, kind = spec.kind,
+        deposit = spec.deposit, duration = spec.duration })
   log(("post call returned: %s, %s"):format(tostring(r1), tostring(r2)))
   log(("post sent: %s (id %s) x%d at %d (%s, bag %s slot %s, duration %s)"):format(tostring(spec.name), tostring(spec.itemID),
     qty, unit, tostring(spec.kind), tostring(spec.bag), tostring(spec.slot), tostring(spec.duration)))

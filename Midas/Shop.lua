@@ -123,6 +123,8 @@ function S.Confirm(force)
     C_Timer.After(2, function()   -- single-auction purchases report no clear success event we rely on
       if tok == token and state.step == "buying" then
         token = token + 1
+        -- no success event to rely on for single items: recorded as unsure
+        if ns.Ledger then pcall(ns.Ledger.Bought, state.id, state.name, 1, state.total, true) end
         set({ step = "done", kind = "item", id = state.id, name = state.name,
               message = ("Purchase sent for %s. Verify in your bags/mail."):format(state.name or "the item") })
       end
@@ -201,6 +203,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
     if state.kind == "commodity" and (state.step == "buying" or (state.step == "failed" and state.maybeBought)) then
       token = token + 1
       log("purchase succeeded")
+      if ns.Ledger then pcall(ns.Ledger.Bought, state.id, state.name, state.qty, state.total) end
       set({ step = "done", kind = "commodity", id = state.id, name = state.name, qty = state.qty, total = state.total,
             message = ("Bought %d x %s."):format(state.qty or 0, state.name or "item") })
     end

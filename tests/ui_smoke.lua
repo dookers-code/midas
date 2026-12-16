@@ -278,6 +278,11 @@ if sp and sp.searchBtn then
   pump(clock + 1)
   check("confirm bought exactly the quoted amount", purchases[2] == "confirm:10:5")
   check("success message shown", sp.buyText:GetText():find("Bought 5 x Peacebloom", 1, true) ~= nil)
+  do
+    local led = MidasDB.ledger and MidasDB.ledger["Player-6933-0ABC"] or {}
+    local last = led[#led]
+    check("a confirmed purchase goes in the ledger", last and last.k == "buy" and last.id == 10 and last.q == 5 and last.tot ~= nil)
+  end
   local before2 = #searches
   pump(clock + 5)   -- after a purchase only the bought item is re-fetched
   check("after buying, only that item is refreshed", #searches == before2 + 1 and searches[#searches] == 10)
@@ -399,6 +404,11 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("direct post: no game query ran between the click and the protected call", atCall[1] and atCall[1].queries == 0)
   check("direct post: call happened before any state/UI change", atCall[1] and atCall[1].state == "idle" and not atCall[1].status:find("Posting", 1, true))
   check("success shown", pp.status:GetText():find("Posted 30 x Peacebloom", 1, true) ~= nil)
+  do
+    local led = MidasDB.ledger and MidasDB.ledger["Player-6933-0ABC"] or {}
+    local last = led[#led]
+    check("a confirmed post goes in the ledger", last and last.k == "post" and last.id == 10 and last.q == 30)
+  end
   local stillThirty = false
   for _, st in ipairs(pp.view) do if st.id == 10 and st.count == 30 then stillThirty = true end end
   check("bag list refreshed after posting (stack is gone)", not stillThirty)
