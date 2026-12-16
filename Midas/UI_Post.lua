@@ -128,7 +128,9 @@ local function refreshForm()
   end
   local f = facts()
   local name = ns.ItemName(st.id) or ("item:" .. st.id)
-  panel.title:SetText(("%s  |cff999999x%d in bags|r"):format(name, st.count))
+  local rep = ns.Reposts and ns.Reposts.Find(st.id)
+  panel.title:SetText(("%s  |cff999999x%d in bags|r%s"):format(name, st.count,
+    rep and ("  |cffff7744to repost: %d%s|r"):format(rep.qty, rep.price and (", advised " .. ns.Money(rep.price)) or "") or ""))
   local parts = {}
   parts[#parts + 1] = f.vendor > 0 and ("Vendor " .. ns.Money(f.vendor)) or "|cff999999Not sellable to vendors|r"
   parts[#parts + 1] = f.mv > 0 and ("Market " .. ns.Money(f.mv)) or "|cff999999No market data|r"
@@ -225,7 +227,12 @@ local function loadBags()
   for _, st in ipairs(stacks) do
     st.name = ns.ItemName(st.id) or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(st.id)) or ("item:" .. st.id)
   end
-  table.sort(stacks, function(a, b) return a.name:lower() < b.name:lower() end)
+  -- items you cancelled to repost come first
+  for _, st in ipairs(stacks) do st.repost = ns.Reposts and ns.Reposts.Find(st.id) and true or false end
+  table.sort(stacks, function(a, b)
+    if a.repost ~= b.repost then return a.repost end
+    return a.name:lower() < b.name:lower()
+  end)
   panel.stacks = stacks
   local filter = (panel.filter or ""):lower()
   local view = {}
@@ -266,13 +273,27 @@ local function selectStack(st)
   panel.kindSource = kindSource
   panel.sellable, panel.sellReason = P.CheckSellable(st.bag, st.slot)
   panel.qty = (panel.kind == "commodity") and st.count or math.min(st.stack or 1, st.count)
+  -- an item you cancelled to repost: the cancelled amount, at the price advised then (the live check
+  -- below replaces it with today's suggestion once fresh listings arrive)
+  local rep = ns.Reposts and ns.Reposts.Find(st.id)
+  if rep and panel.kind == "commodity" then panel.qty = math.min(rep.qty, st.count) end
   panel.qtyBox:SetText(tostring(panel.qty))
   panel.checkedAt = 0
   P.Reset()
   applySuggestion()
+  if rep and rep.price then panel.priceBox:SetText(P.FormatPlain(rep.price)) end
   panel.blist:Refresh()
   refreshForm()
   checkPrices()
+end
+
+-- Open an item from the bags by ID (My auctions' "Repost next"). False if it isn't in the bags.
+function panel.SelectItem(id)
+  loadBags()
+  for _, st in ipairs(panel.stacks) do
+    if st.id == id then selectStack(st); return true end
+  end
+  return false
 end
 
 ---------------------------------------------------------------------------
@@ -337,7 +358,7 @@ UI.RegisterPanel("post", "Post", function(f)
       row.stack = st
       row.bg:SetShown(panel.sel and panel.sel.id == st.id)
       row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(st.id) or 134400)
-      row.name:SetText(st.name)
+      row.name:SetText(st.repost and ("|cffff7744" .. st.name .. "|r") or st.name)   -- orange: waiting to be reposted
       row.count:SetText("x" .. st.count)
     end,
   })
@@ -474,6 +495,7 @@ UI.RegisterPanel("post", "Post", function(f)
       setStatus("Posting...")
     elseif st.step == "done" then
       setStatus("|cff55ff55" .. (st.message or "Posted.") .. "|r")
+      if ns.Reposts and st.itemID then ns.Reposts.Posted(st.itemID, st.qty) end
       C_Timer.After(0.6, function()
         loadBags()
         if C_AuctionHouse.QueryOwnedAuctions and ns.IsAHOpen() then C_AuctionHouse.QueryOwnedAuctions({}) end

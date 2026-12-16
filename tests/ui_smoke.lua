@@ -25,7 +25,11 @@ local function newFrame()
     elseif k == "GetParent" then fn = function(self) return self._parent or newFrame() end
     elseif k == "SetParent" then fn = function(self, p) self._parent = p end
     elseif k == "GetNumPoints" then fn = function() return 0 end
-    elseif k == "GetChecked" or k == "IsEnabled" then fn = function() return false end
+    elseif k == "GetChecked" then fn = function() return false end
+    elseif k == "SetEnabled" then fn = function(self, v) self._disabled = not v end
+    elseif k == "Enable" then fn = function(self) self._disabled = false end
+    elseif k == "Disable" then fn = function(self) self._disabled = true end
+    elseif k == "IsEnabled" then fn = function(self) return self._disabled == false end   -- false until enabled
     elseif k == "GetFrameStrata" then fn = function() return "MEDIUM" end
     elseif k == "GetFrameLevel" then fn = function() return 1 end
     elseif k:sub(1, 3) == "Get" then fn = function() return 100 end
@@ -737,8 +741,51 @@ do
   check("the first row shows the repost advice", firstRow and firstRow.status:GetText():find("repost", 1, true) ~= nil)
   if firstRow then
     try("hover the repost row", firstRow._scripts.OnEnter, firstRow)
+    local R = ns.Reposts
+    local savedClicked, cancelFirst = R.Clicked, nil
+    R.Clicked = function(...) cancelFirst = cancelled[#cancelled] == 102; return savedClicked(...) end
     try("click its Cancel", firstRow.cancel._scripts.OnClick, firstRow.cancel)
+    R.Clicked = savedClicked
     check("Cancel cancels exactly that auction", cancelled[#cancelled] == 102)
+    check("the cancel call comes before remembering it for a repost", cancelFirst == true)
+    check("nothing is listed to repost before the game confirms the cancel", R.Find(11) == nil)
+
+    -- the game's list no longer has 102: the cancel went through
+    local ownedBefore = API.GetOwnedAuctions
+    API.GetOwnedAuctions = function()
+      local out = {}
+      for _, a in ipairs(ownedBefore()) do if a.auctionID ~= 102 then out[#out + 1] = a end end
+      return out
+    end
+    fire("OWNED_AUCTIONS_UPDATED")
+    local e = R.Find(11)
+    check("a confirmed cancel is listed to repost, with its quantity and the advised price",
+      e and e.qty == 3 and e.price and e.price < 5000)
+    check("the repost line says it's still in the mailbox", apn.repostText:GetText():find("in the mailbox", 1, true) ~= nil)
+    check("Repost next waits until the item is in the bags", not apn.repostBtn:IsEnabled())
+
+    -- the item arrives from the mailbox: 3 Silverleaf in bag 0 slot 3
+    local cont = _G.C_Container
+    local savedSlots, savedInfo = cont.GetContainerNumSlots, cont.GetContainerItemInfo
+    cont.GetContainerNumSlots = function(b) return b == 0 and 3 or 0 end
+    cont.GetContainerItemInfo = function(b, s)
+      if s == 3 then return { itemID = 11, stackCount = 3 } end
+      return savedInfo(b, s)
+    end
+    fire("BAG_UPDATE_DELAYED")
+    check("once in the bags, the line says so and Repost next is enabled",
+      apn.repostText:GetText():find("in bags", 1, true) ~= nil and apn.repostBtn:IsEnabled())
+    try("click Repost next", apn.repostBtn._scripts.OnClick, apn.repostBtn)
+    local pp = ns.PostPanel
+    check("Repost next opens the Post tab on that item", ns.UI.current == "post" and pp.sel and pp.sel.id == 11)
+    check("the Post tab shows it's waiting to be reposted", pp.title:GetText():find("to repost: 3", 1, true) ~= nil)
+    check("the price box starts at the advised price", e and ns.Post.ParseMoney(pp.priceBox:GetText()) == e.price)
+    check("items to repost come first in the bag list", pp.view[1] and pp.view[1].id == 11)
+    -- a finished post of those 3 clears the entry
+    ns.Post.OnChange({ step = "done", itemID = 11, qty = 3, message = "Posted." })
+    check("posting it clears it from the repost list", R.Find(11) == nil)
+    cont.GetContainerNumSlots, cont.GetContainerItemInfo = savedSlots, savedInfo
+    API.GetOwnedAuctions = ownedBefore
   end
   API.GetOwnedAuctions, API.CalculateCommodityDeposit, API.CancelAuction = savedOwned, savedDeposit, savedCancel
 end
