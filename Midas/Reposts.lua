@@ -87,6 +87,8 @@ function R.Confirm(auctionID, now)
   if not p then return false end
   R.pending[auctionID] = nil
   R.Add(p.entry, now)
+  local e = p.entry or {}
+  if ns.Ledger then pcall(ns.Ledger.Cancelled, e.id, e.qty, e.price) end
   return true
 end
 
