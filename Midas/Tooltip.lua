@@ -23,6 +23,22 @@ local function trendLine(rec)
   return label, change .. "  |cff999999(was " .. ns.Money(past) .. ")|r"
 end
 
+-- "Buying 20   13s 2c each  +18%": what the cheapest 20 cost each, against the single lowest from the same look
+-- at the AH (a live search within the hour, or the last full scan). nil when Midas doesn't know, or when it
+-- costs the same as the lowest (a deep market: the line would only repeat "Lowest").
+local BUY_AMOUNTS = { 20, 100 }
+local function buyLine(key, itemID, n)
+  if not ns.BuyEach then return nil end
+  local each, low, src, t = ns.BuyEach(key, itemID, n)
+  if not each then return nil end
+  local over = (low and low > 0) and (each / low - 1) * 100 or 0
+  if over < 0.5 then return nil end
+  local stale = (time() - (t or 0)) > ns.S("staleHours") * 3600
+  local label = ("%s  Buying %d|r"):format(stale and "|cff999999" or "|cffffffff", n)
+  return label, ("%s each  |cffff9933+%d%%|r%s"):format(ns.Money(each), math.floor(over + 0.5),
+    src == "live" and " |cff999999live|r" or "")
+end
+
 -- Which item each tooltip last got a Shift line for (weak keys: tooltips are never freed, but tidy anyway).
 -- The Shift refresh below only redraws a tooltip that still shows that item.
 local shiftItem = setmetatable({}, { __mode = "k" })
@@ -45,6 +61,10 @@ local function addLines(tooltip, itemID)
     local tl, tr = trendLine(rec)
     tooltip:AddDoubleLine(tl, tr)
     tooltip:AddLine(("|cff999999  %s listed, scanned %s|r"):format(ns.FmtNum(rec.q or 0), ns.Ago(rec.t)))
+    for _, n in ipairs(BUY_AMOUNTS) do
+      local bl, br = buyLine(r.key, itemID, n)
+      if bl then tooltip:AddDoubleLine(bl, br) end
+    end
   end
 
   -- everything you carry: one line that swaps its text when Shift is held (same height either way)
