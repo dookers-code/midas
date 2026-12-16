@@ -44,6 +44,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | Key | Shape | Purpose |
 |---|---|---|
 | `prices[ahKey][itemID]` | `{ m, q, t, st, h = {…}, ht = {…} }` | `m` latest lowest unit price, `q` quantity, `t` last seen, `h` recent price samples (oldest first, max 14, ≥6 h apart), `ht` the time of each sample, `st` time of the newest sample |
+| `bargains[ahKey]` | `{ t, mode, pct, list = { { id, p, mv, q, off }… } }` | The last scan's bargains (`Prices.lua` `ns.FindBargains`, called in `Scanner.lua` before the prices update): lowest `p` at least `pct`% under market value `mv`; `off` = share under. Replaced by each scan |
 | `listings[ahKey][itemID]` | `{ t, k, l = {{p,q,o,a}…} }` | Latest live listings (top 15): price, quantity, owner, auction id; `k` = `"commodity"` or `"item"`. Pruned after 3 days |
 | `scans[]` | `{ time, realm, ctx, rows, mode, items[itemID] = {min,qty,n} }` | Recent scan snapshots (last 12) waiting to be ingested. `mode` = `full`, `quick`, `live-*` |
 | `lastScan[ahKey]` | `{ full, quick, zone, quickRows }` | Times of the last scans and the row count of the last quick scan (for progress estimates) |

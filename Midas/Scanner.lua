@@ -77,6 +77,20 @@ local function finish(agg, total, sample, mode)
   MidasDB.lastRawSample = sample  -- to verify how buyoutPrice relates to count
   scanning, processing = false, false
   if mode == "full" then MidasDB.lastFullScan = time() end
+  -- Bargains first: against the market value from before this scan's prices go in. A failure here must not
+  -- lose the scan, so it's wrapped.
+  local bargains
+  if ns.FindBargains and (ns.S("snipePct") or 0) > 0 then
+    local bkey = ns.RealmKey()
+    local ok, list = pcall(ns.FindBargains, items, MidasDB.prices and MidasDB.prices[bkey], ns.S("snipePct"))
+    if ok then
+      bargains = list
+      MidasDB.bargains = MidasDB.bargains or {}
+      MidasDB.bargains[bkey] = { t = time(), mode = mode or "full", pct = ns.S("snipePct"), list = list }
+    else
+      log("couldn't look for bargains: " .. tostring(list))
+    end
+  end
   ns.UpdatePrices(ns.RealmKey(), items, time())
   MidasDB.lastScan = MidasDB.lastScan or {}
   local key = ns.RealmKey()
@@ -87,6 +101,10 @@ local function finish(agg, total, sample, mode)
   ns.Progress(1, nil, true)
   if ns.OnScanDone then ns.OnScanDone(key, mode or "full") end
   log(("%s scan done: %d auctions, %d distinct items."):format(mode or "full", total, ns.CountKeys(items)), true)
+  if bargains and #bargains > 0 then
+    log(("%d bargain%s at least %d%% under market value: see the Scan tab."):format(#bargains,
+      #bargains == 1 and "" or "s", ns.S("snipePct")), true)
+  end
 end
 
 function ns.CountKeys(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end

@@ -2,7 +2,7 @@ local _, ns = ...
 local UI = ns.UI
 
 local FULL_COOLDOWN = 15 * 60   -- observed: a full scan worked 16 min after the previous one; hint only, never enforced
-local MAX_ROWS = 10
+local MAX_ROWS = 5   -- auction houses listed (one per faction / neutral AH you scan); bargains go below
 local COLS = {  -- title, x, width
   { "Auction house", 14, 100 }, { "Last scanned at", 120, 130 }, { "Items", 255, 60 },
   { "Last full scan", 325, 110 }, { "Cooldown (est.)", 445, 125 }, { "Last quick scan", 580, 120 },
@@ -13,6 +13,35 @@ local panel = { rows = {} }
 local function fmtDur(s)
   s = math.max(0, math.floor(s))
   return string.format("%d:%02d", math.floor(s / 60), s % 60)
+end
+
+-- Bargains (#23): the newest scan's list, from MidasDB.bargains (Scanner.lua, ns.FindBargains).
+local function newestBargains()
+  local best
+  for key, b in pairs(MidasDB.bargains or {}) do
+    if not best or (b.t or 0) > (best.t or 0) then best = b; best.key = key end
+  end
+  return best
+end
+
+local function refreshBargains()
+  if not panel.bargainList then return end
+  local pct = ns.S("snipePct") or 0
+  local b = newestBargains()
+  local list = (b and b.list) or {}
+  if pct <= 0 then
+    panel.bargainInfo:SetText("|cff999999Off: set a percentage in Settings to look for them after each scan.|r")
+  elseif not b then
+    panel.bargainInfo:SetText(("|cff999999After each scan: items listed at least %d%% under their market value.|r"):format(pct))
+  elseif #list == 0 then
+    panel.bargainInfo:SetText(("|cff999999None at least %d%% under market value in the %s scan %s (%s).|r"):format(
+      b.pct or pct, b.mode or "last", ns.Ago(b.t), ns.AHLabel(b.key)))
+  else
+    panel.bargainInfo:SetText(("%d at least %d%% under market value, %s scan %s (%s). Click one to search it."):format(
+      #list, b.pct or pct, b.mode or "last", ns.Ago(b.t), ns.AHLabel(b.key)))
+  end
+  panel.shopAll:SetEnabled(#list > 0 and ns.ShopForItems ~= nil)
+  panel.bargainList:SetData(list, true)
 end
 
 local function refresh()
@@ -52,6 +81,7 @@ local function refresh()
     end
   end
   panel.none:SetShown(#keys == 0)
+  refreshBargains()
 end
 
 UI.RegisterPanel("scan", "Scan", function(f)
@@ -107,6 +137,67 @@ UI.RegisterPanel("scan", "Scan", function(f)
   panel.none = UI.Text(f, "No scans yet.", "GameFontHighlight")
   panel.none:SetPoint("TOPLEFT", 14, -220)
   panel.none:SetTextColor(0.6, 0.6, 0.6)
+
+  -- Bargains from the last scan: a short list, each a click away from a live search on the Shopping tab.
+  -- Buying stays there, two clicks (Buy, Confirm): nothing here buys.
+  local bh = UI.Text(f, "Bargains", "GameFontNormal")
+  bh:SetPoint("TOPLEFT", 14, -326)
+  panel.bargainInfo = UI.Text(f, "", "GameFontHighlightSmall")
+  panel.bargainInfo:SetPoint("LEFT", bh, "RIGHT", 10, 0)
+  panel.bargainInfo:SetWidth(470)
+  panel.bargainInfo:SetJustifyH("LEFT")
+  panel.bargainInfo:SetWordWrap(false)
+  panel.shopAll = UI.Button(f, "Search them all", 130, 22, function()
+    local b = newestBargains()
+    if not (b and b.list and #b.list > 0 and ns.ShopForItems) then return end
+    local ids = {}
+    for i, d in ipairs(b.list) do ids[i] = d.id end
+    ns.ShopForItems("Bargains", ids)
+  end)
+  panel.shopAll:SetPoint("TOPRIGHT", -14, -322)
+  local BCOLS = { { "Item", 4 }, { "Lowest", 330 }, { "Market value", 440 }, { "Under", 560 }, { "Listed", 640 } }
+  for _, c in ipairs(BCOLS) do
+    local hd = UI.Text(f, c[1], "GameFontNormalSmall")
+    hd:SetPoint("TOPLEFT", 14 + c[2], -350)
+  end
+  local holder = CreateFrame("Frame", nil, f)
+  holder:SetPoint("TOPLEFT", 14, -366)
+  holder:SetPoint("BOTTOMRIGHT", -14, 6)
+  panel.bargainList = UI.List(holder, {
+    rows = 5,
+    build = function(row)
+      row.cols = {}
+      local widths = { 320, 105, 115, 75, 70 }
+      for c, col in ipairs(BCOLS) do
+        local fs = UI.Text(row, "", "GameFontHighlight")
+        fs:SetPoint("LEFT", col[2], 0)
+        fs:SetWidth(widths[c])
+        fs:SetJustifyH("LEFT")
+        fs:SetWordWrap(false)
+        row.cols[c] = fs
+      end
+      row:SetScript("OnClick", function(self)
+        if self.itemID and ns.ShopForItems then
+          ns.ShopForItems(ns.ItemName and ns.ItemName(self.itemID) or ("item " .. self.itemID), { self.itemID })
+        end
+      end)
+      row:SetScript("OnEnter", function(self)
+        if not self.itemID then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetHyperlink("item:" .. self.itemID)
+        GameTooltip:Show()
+      end)
+      row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end,
+    update = function(row, d)
+      row.itemID = d.id
+      row.cols[1]:SetText((ns.ItemName and ns.ItemName(d.id)) or ("item " .. d.id))
+      row.cols[2]:SetText(ns.Money(d.p))
+      row.cols[3]:SetText(ns.Money(d.mv))
+      row.cols[4]:SetText(("|cff55ff55-%d%%|r"):format(math.floor(d.off * 100 + 0.5)))
+      row.cols[5]:SetText(ns.FmtNum(d.q))
+    end,
+  })
 end, refresh, refresh)
 
 -- progress: frac 0..1 draws the bar, nil shows an indeterminate scan as text only

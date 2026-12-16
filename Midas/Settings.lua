@@ -11,6 +11,7 @@ ns.defaults = {
   postDuration = 3,  -- remembered posting duration (1 = shortest)
   priceGuard = 10,   -- % a purchase quote may exceed the listings you saw before Confirm needs Shift (0 = off)
   chatDebug = false, -- print scan progress/debug lines to chat (/midas debug)
+  snipePct = 50,     -- after a scan, list items whose lowest is at least this many % under market value (0 = off)
 }
 
 function ns.S(key)
