@@ -576,6 +576,10 @@ Read `midas-core/src/sync.rs`: `merge` first, then `write_value`, `plain`, and `
   file over the original. A rename is one step: a crash leaves the old file or the new one, never half of each.
 - **Refusing when unsure.** `wow_running()` returns `true` when it can't tell, so a mistake means "not
   written", never "written while the game will overwrite it".
+- **Remembering what was learned.** Whether two keys are one auction house is judged from scans taken within an
+  hour of each other. The first real `--write` found none (the two accounts' last scans were hours apart), so it
+  shared names but no prices. Now a link seen once is stored in `midas.sqlite` (`ah_links`) and holds on later
+  syncs: `known_links` reads it, `remember_links` writes it with `INSERT OR REPLACE`.
 - **A `thread_local!` switch for tests.** The tests must write files even when the game happens to be open on
   this computer. A per-thread flag lets them skip the check, without adding a public way around it.
 

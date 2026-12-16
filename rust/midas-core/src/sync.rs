@@ -121,6 +121,8 @@ pub struct Link {
     pub compared: usize,
     pub identical: usize,
     pub same: bool,
+    /// One auction house because an earlier sync saw them match (stored in `midas.sqlite`), not today's scans.
+    pub remembered: bool,
 }
 
 /// `"6933|1|Alliance"` -> `("6933", "1|Alliance")`.
@@ -152,13 +154,17 @@ pub fn compare(a: &str, ta: &HashMap<ItemId, Rec>, b: &str, tb: &HashMap<ItemId,
         compared,
         identical,
         same,
+        remembered: false,
     }
 }
 
 /// Group AH keys into auction houses. `tables` has one price table per key (already merged across files).
 /// Returns each key's group (sorted keys), and the comparisons made.
+/// `known` are pairs an earlier sync found to be one auction house: they stay linked even when today's scans
+/// can't show it (the two accounts' last scans more than an hour apart).
 pub fn group_keys(
     tables: &BTreeMap<String, HashMap<ItemId, Rec>>,
+    known: &[(String, String)],
 ) -> (HashMap<String, Vec<String>>, Vec<Link>) {
     let keys: Vec<&String> = tables.keys().collect();
     // Union-find in its simplest form: each key points at its group's first key.
@@ -179,7 +185,12 @@ pub fn group_keys(
             if split_key(keys[i]).1 != split_key(keys[j]).1 {
                 continue; // a different mode or faction is never the same auction house
             }
-            let link = compare(keys[i], &tables[keys[i]], keys[j], &tables[keys[j]]);
+            let mut link = compare(keys[i], &tables[keys[i]], keys[j], &tables[keys[j]]);
+            let pair = |x: &String, y: &String| known.iter().any(|(a, b)| a == x && b == y);
+            if !link.same && (pair(keys[i], keys[j]) || pair(keys[j], keys[i])) {
+                link.same = true;
+                link.remembered = true;
+            }
             if link.same {
                 let (ri, rj) = (find(&mut root, i), find(&mut root, j));
                 root[rj] = ri;
@@ -533,7 +544,12 @@ pub struct SyncReport {
 }
 
 /// Work out the sync for these files, and write it if `write` is set (never while WoW is running).
-pub fn sync(files: &[PathBuf], now: i64, write: bool) -> Result<SyncReport, String> {
+pub fn sync(
+    files: &[PathBuf],
+    now: i64,
+    write: bool,
+    known: &[(String, String)],
+) -> Result<SyncReport, String> {
     if write && !WRITE_WITHOUT_GAME_CHECK.with(|f| f.get()) && wow_running() {
         return Err("WoW is running: quit the game first (it rewrites Midas.lua when you log out, undoing the sync)".into());
     }
@@ -550,7 +566,7 @@ pub fn sync(files: &[PathBuf], now: i64, write: bool) -> Result<SyncReport, Stri
             per_key.insert(key.clone(), merged);
         }
     }
-    let (groups, links) = group_keys(&per_key);
+    let (groups, links) = group_keys(&per_key, known);
     let mut per_group: HashMap<Vec<String>, HashMap<ItemId, Rec>> = HashMap::new();
     for members in groups.values() {
         if per_group.contains_key(members) {
@@ -725,6 +741,29 @@ pub fn wow_running() -> bool {
         .unwrap_or(true)
 }
 
+/// Pairs of AH keys an earlier sync found to be one auction house.
+pub fn known_links(con: &rusqlite::Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = con.prepare("SELECT a, b FROM ah_links")?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+/// Store the pairs today's scans show are one auction house, so later syncs keep them linked.
+pub fn remember_links(
+    con: &rusqlite::Connection,
+    links: &[Link],
+    now: i64,
+) -> rusqlite::Result<usize> {
+    let mut stored = 0;
+    for l in links.iter().filter(|l| l.same && !l.remembered) {
+        stored += con.execute(
+            "INSERT OR REPLACE INTO ah_links(a, b, compared, identical, t) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![l.a, l.b, l.compared as i64, l.identical as i64, now],
+        )?;
+    }
+    Ok(stored)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,7 +933,7 @@ mod tests {
                 })
                 .collect(),
         );
-        let (groups, links) = group_keys(&all);
+        let (groups, links) = group_keys(&all, &[]);
         assert_eq!(
             groups["6923|1|Alliance"],
             vec!["6923|1|Alliance", "6933|1|Alliance"]
@@ -975,7 +1014,7 @@ mod tests {
             std::fs::write(file(acct), text).unwrap();
         }
         let files = vec![file("A#1"), file("A#2")];
-        let dry = sync(&files, now, false).unwrap();
+        let dry = sync(&files, now, false, &[]).unwrap();
         assert!(!dry.written && dry.backups.is_empty());
         assert_eq!(
             std::fs::read_to_string(file("A#1")).unwrap(),
@@ -1005,7 +1044,7 @@ mod tests {
             one
         );
 
-        let again = sync(&files, now, false).unwrap();
+        let again = sync(&files, now, false, &[]).unwrap();
         for f in &again.files {
             assert_eq!(
                 (
@@ -1021,10 +1060,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn remembered_links_hold_when_scans_are_far_apart() {
+        let (a, b) = tables(200, 200, 1000, 1000 + 5 * 3600);
+        let all = BTreeMap::from([
+            ("6923|1|Alliance".to_string(), a),
+            ("6933|1|Alliance".to_string(), b),
+        ]);
+        let (groups, links) = group_keys(&all, &[]);
+        assert_eq!(groups["6923|1|Alliance"].len(), 1, "no evidence today");
+        assert!(!links[0].same);
+        let known = vec![("6933|1|Alliance".to_string(), "6923|1|Alliance".to_string())];
+        let (groups, links) = group_keys(&all, &known);
+        assert_eq!(
+            groups["6923|1|Alliance"].len(),
+            2,
+            "linked by an earlier sync, either order"
+        );
+        assert!(links[0].same && links[0].remembered);
+
+        let con = rusqlite::Connection::open_in_memory().unwrap();
+        crate::archive::create_schema(&con).unwrap();
+        let (a, b) = tables(200, 200, 1000, 2000);
+        let all = BTreeMap::from([
+            ("6923|1|Alliance".to_string(), a),
+            ("6933|1|Alliance".to_string(), b),
+        ]);
+        let (_, links) = group_keys(&all, &[]);
+        assert_eq!(remember_links(&con, &links, 5).unwrap(), 1);
+        assert_eq!(
+            known_links(&con).unwrap(),
+            vec![("6923|1|Alliance".into(), "6933|1|Alliance".into())]
+        );
+    }
+
     /// `sync(.., write = true)` without the running-game check.
     fn sync_write_for_test(files: &[PathBuf], now: i64) -> SyncReport {
         WRITE_WITHOUT_GAME_CHECK.with(|f| f.set(true));
-        let r = sync(files, now, true).unwrap();
+        let r = sync(files, now, true, &[]).unwrap();
         WRITE_WITHOUT_GAME_CHECK.with(|f| f.set(false));
         r
     }

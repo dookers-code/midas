@@ -43,7 +43,9 @@ pub fn create_schema(con: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS prices_item ON prices(item_id);
          CREATE TABLE IF NOT EXISTS ledger(key TEXT PRIMARY KEY, guid TEXT, t INTEGER, kind TEXT, item_id INTEGER,
                                            name TEXT, qty INTEGER, unit INTEGER, total INTEGER, deposit INTEGER,
-                                           cut INTEGER, net INTEGER, duration INTEGER, ah TEXT, unsure INTEGER);",
+                                           cut INTEGER, net INTEGER, duration INTEGER, ah TEXT, unsure INTEGER);
+         CREATE TABLE IF NOT EXISTS ah_links(a TEXT, b TEXT, compared INTEGER, identical INTEGER, t INTEGER,
+                                             PRIMARY KEY(a, b));",
     )?;
     let columns = column_names(con, "scans")?;
     if !columns.iter().any(|c| c == "ctx") {

@@ -124,7 +124,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Stats { path } => stats(&files_or_default(path), &db_path),
         Command::Archive { path } => archive_scans(&files_or_default(path), &db_path),
-        Command::Sync { write } => sync_prices(write),
+        Command::Sync { write } => sync_prices(write, &db_path),
         Command::Search {
             query,
             ah,
@@ -436,7 +436,7 @@ fn ago(time: Option<i64>, now: i64) -> String {
 }
 
 /// `midas sync`: which AH keys are one auction house, and what each account's file gains.
-fn sync_prices(write: bool) -> ExitCode {
+fn sync_prices(write: bool, db_path: &Path) -> ExitCode {
     let files = saved::saved_files(&saved::wow_dir());
     if files.len() < 2 {
         eprintln!(
@@ -445,13 +445,28 @@ fn sync_prices(write: bool) -> ExitCode {
         );
         return ExitCode::FAILURE;
     }
-    let report = match sync::sync(&files, unix_now(), write) {
+    // Links found by earlier syncs live in the archive, so they hold even when today's scans can't show them.
+    let con = match archive::open(db_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {}: {e}", db_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let known = sync::known_links(&con).unwrap_or_default();
+    let report = match sync::sync(&files, unix_now(), write, &known) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) = sync::remember_links(&con, &report.links, unix_now()) {
+        eprintln!(
+            "warning: couldn't store the links in {}: {e}",
+            db_path.display()
+        );
+    }
     for l in &report.links {
         println!(
             "{} and {}: {} of {} items had the same lowest price -> {}",
@@ -459,8 +474,12 @@ fn sync_prices(write: bool) -> ExitCode {
             l.b,
             l.identical,
             l.compared,
-            if l.same {
+            if l.remembered {
+                "one auction house (seen to match by an earlier sync)"
+            } else if l.same {
                 "one auction house"
+            } else if l.compared < sync::MIN_COMPARED {
+                "kept apart: too few items to tell (scan on both within an hour of each other, then sync)"
             } else {
                 "kept apart"
             }

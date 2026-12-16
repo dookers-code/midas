@@ -82,6 +82,8 @@ split one AH into several price tables).
   copper. The app reads every row back and adds the file's newer entries.
 - Ingest skips scans whose timestamp already exists, so it is safe to run repeatedly. It normalises older scans'
   server id to the real one.
+- `ah_links(a, b, compared, identical, t)`: pairs of AH keys `midas sync` found to be one auction house (scans
+  with the same lowest prices), so later syncs keep them linked when the two accounts' last scans are far apart.
 
 ### The portal (`tools/portal.py`, `tools/portal.html`)
 - `http.server` on `127.0.0.1` only (default port 8787, `--port`, `MIDAS_PORT`); requests whose `Host` is not
