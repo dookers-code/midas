@@ -470,3 +470,48 @@ by item, and the 200 newest entries. Losses show in red with a minus sign.
 3. Add `cancelled: u64` (items cancelled) to `Flow` and show it in the By item table.
 4. Write a test that two characters' identical buys at the same second are both kept. Which part of `key()`
    makes that work?
+
+### Lesson 8: lifetimes, ordered enums, float sorting, `let ... else` (PR: crafting pages)
+Read `midas-core/src/crafting.rs` from `Prices` to `evaluate`, then compare `evaluate` with `R.Evaluate` in
+`Midas/Crafts.lua`: same steps, same order.
+
+- **A struct that borrows: lifetimes.** `Prices<'a>` holds references into the loaded data instead of copies.
+  `'a` names how long that data lives, and the compiler checks that no `Prices` outlives it. `prices_for(data:
+  &'a Data, ...) -> Prices<'a>` says "the result borrows from `data`". When the name doesn't matter, `'_` stands
+  in for it (`impl Prices<'_>`).
+- **An owner for tests.** The tests' `World` owns the price tables, and `world.prices()` lends them out as a
+  `Prices<'_>`. A test can change a price (`w.min(118, 160.0)`), then borrow again. Changing it while a
+  `Prices` still exists would fail to compile: the borrow checker catching a stale view of the data.
+- **Enums that compare.** `#[derive(PartialOrd, Ord)]` on `Level { Good, Warn, Bad }` orders the variants by
+  where they're written, so `Bad > Warn`. `sort_by_key(|w| Reverse(w.level))` sorts worst first: `Reverse`
+  flips any order. `sort_by_key` is *stable* (equal items keep their order); Lua's `table.sort` isn't.
+- **Sorting floats.** `f64` has no total order: `NaN` is neither smaller nor bigger than anything, so
+  `Vec<f64>::sort()` doesn't compile. `a.total_cmp(&b)` gives a total order (NaN goes last) for `sort_by`.
+- **`let ... else`.** `let Some(budget) = e.budget else { return out; };` unwraps or leaves the function, so
+  the happy path isn't indented inside an `if let`.
+- **Two-value matches.** `match (key(a), key(b)) { (Some(x), Some(y)) => ..., (Some(_), None) => Less, ... }`
+  covers each combination once, and the compiler complains if one is missing. That's how "rows without a
+  number go last, ascending or descending" stays correct.
+- **Indexes instead of references while pushing.** The queue adds up reagents used by several recipes. It keeps
+  `HashMap<ItemId, usize>` (a position in `out.reagents`) rather than references into the `Vec`. A reference
+  into a `Vec` can't be held while pushing to it, because pushing may move everything to new memory.
+- **The Lua code is the reference.** A scratch script ran the addon's own `R.Evaluate` (with its real
+  `MarketValue`) on Fookie's saved file. All 105 known recipes came out identical to Rust to four decimals:
+  cost, today's cost, both profits, the floor, the warning mark and the number of warnings.
+
+```powershell
+cargo run -p midas-core --example portal_json -- crafting
+cargo run -p midas-core --example portal_json -- recipes Player-6933-00161842 Alchemy
+cargo run -p midas-app
+```
+
+**What you should see:** a Crafting tab: professions as chips, recipes sorted by profit today (click a header
+to sort, a recipe to see its reagents, break-even and warnings), and the queue with reagent totals.
+
+**Try it yourself**
+1. In `Level`, swap `Good` and `Bad`. Which test fails, and why does the order of the lines matter now?
+2. Write `let mut v = vec![2.0, 1.0]; v.sort();` in a test and read the error. Which trait is missing?
+3. Add `profit_each` to `RecipeRow`: profit today divided by `amount` (some recipes make several), and show
+   it as a column.
+4. The queue's "Have" uses the bags snapshot. Add the bank as a second column (`rec.bank`), without changing
+   what "Buy" means. Test it first.

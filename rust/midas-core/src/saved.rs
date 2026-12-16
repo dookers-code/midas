@@ -61,6 +61,77 @@ pub struct MidasDb {
     pub chars: HashMap<String, CharRec>,
     /// The ledger (`Midas/Ledger.lua`): player GUID -> buys, posts, cancels and sales, oldest first.
     pub ledger: HashMap<String, Vec<LedgerEntry>>,
+    /// Recipes (`Midas/Crafts.lua`): player GUID -> professions and what each recipe needs and makes.
+    pub recipes: HashMap<String, CharRecipes>,
+    /// The crafting queue (`Midas/Queue.lua`): player GUID -> recipes to craft, in order.
+    pub queue: HashMap<String, Vec<QueueEntry>>,
+    /// What merchants sell for (`Midas/Vendor.lua`): item ID -> price.
+    pub vendor: HashMap<ItemId, VendorPrice>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct CharRecipes {
+    pub name: Option<String>,
+    /// Profession name ("Alchemy") -> its recipes.
+    pub profs: HashMap<String, ProfRecipes>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct ProfRecipes {
+    /// When the profession window was last read.
+    pub t: i64,
+    pub skill: Option<u32>,
+    pub max: Option<u32>,
+    /// Recipe ID -> recipe.
+    pub list: HashMap<u32, Recipe>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Recipe {
+    #[serde(rename = "n")]
+    pub name: Option<String>,
+    /// The item it makes; `None` for recipes that make no item (enchants and the like).
+    pub out: Option<ItemId>,
+    /// How many one craft makes, at least and at most.
+    pub qmin: Option<f64>,
+    pub qmax: Option<f64>,
+    pub learned: bool,
+    /// Basic reagents only.
+    #[serde(rename = "r")]
+    pub reagents: Vec<Reagent>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Reagent {
+    pub id: ItemId,
+    pub q: u32,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct QueueEntry {
+    /// The recipe ID.
+    pub id: u32,
+    pub prof: String,
+    /// Crafts left.
+    pub n: u32,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct VendorPrice {
+    /// Copper per item: a float, since a merchant may sell 200 for 270c (1.35c each).
+    #[serde(rename = "p")]
+    pub price: f64,
+    /// How many one purchase gives.
+    #[serde(rename = "s")]
+    pub stack: u32,
+    #[serde(rename = "t")]
+    pub time: i64,
 }
 
 /// One ledger entry. Money is in copper; most fields only exist for some kinds, hence all the `Option`s.
@@ -563,6 +634,46 @@ MidasDB = {
 ["updated"] = 5000,
 },
 },
+["recipes"] = {
+["Player-6933-00AA"] = {
+["name"] = "Goldie",
+["profs"] = {
+["Alchemy"] = {
+["t"] = 4000,
+["skill"] = 150,
+["max"] = 300,
+["list"] = {
+[2330] = {
+["n"] = "Minor Healing Potion",
+["out"] = 118,
+["qmin"] = 1,
+["qmax"] = 1,
+["learned"] = true,
+["r"] = {
+{ ["id"] = 2447, ["q"] = 1 },
+{ ["id"] = 765, ["q"] = 1 },
+},
+},
+[7421] = {
+["n"] = "Runed Copper Rod",
+["r"] = {
+},
+},
+},
+},
+},
+},
+},
+["queue"] = {
+["Player-6933-00AA"] = {
+{ ["id"] = 2330, ["prof"] = "Alchemy", ["n"] = 5 },
+},
+["Player-6933-00BB"] = {
+},
+},
+["vendor"] = {
+[3371] = { ["p"] = 1.35, ["s"] = 200, ["t"] = 4500 },
+},
 ["ledger"] = {
 ["Player-6933-00AA"] = {
 {
@@ -681,6 +792,31 @@ MidasDB = {
         assert_eq!(c.profs[0].rank, Some(300));
         assert_eq!(c.seen["bags"], 5000);
         assert_eq!(c.account, "", "parse() alone doesn't know the account");
+    }
+
+    #[test]
+    fn recipes_queue_and_vendor_prices() {
+        let db = sample();
+        let alchemy = &db.recipes["Player-6933-00AA"].profs["Alchemy"];
+        assert_eq!((alchemy.skill, alchemy.max), (Some(150), Some(300)));
+        let potion = &alchemy.list[&2330];
+        assert_eq!(
+            (potion.out, potion.learned, potion.reagents.len()),
+            (Some(118), true, 2)
+        );
+        assert_eq!(potion.reagents[1], Reagent { id: 765, q: 1 });
+        let rod = &alchemy.list[&7421];
+        assert_eq!(
+            (rod.out, rod.learned, rod.reagents.len()),
+            (None, false, 0),
+            "makes no item, not learned"
+        );
+        assert_eq!(db.queue["Player-6933-00AA"][0].n, 5);
+        assert!(
+            db.queue["Player-6933-00BB"].is_empty(),
+            "an empty queue is an empty table"
+        );
+        assert_eq!(db.vendor[&3371].price, 1.35);
     }
 
     #[test]

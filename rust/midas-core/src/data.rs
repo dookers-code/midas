@@ -169,6 +169,15 @@ pub fn merge(dbs: Vec<MidasDb>) -> MidasDb {
         }
         // Ledger entries are per character too; `combine` keeps each entry once if a GUID shows up twice.
         ledger::combine(&mut out.ledger, db.ledger);
+        // Recipes and queues are per character (GUID); `extend` adds every pair, replacing any already there.
+        out.recipes.extend(db.recipes);
+        out.queue.extend(db.queue);
+        // Vendor prices are per item: the one seen last wins.
+        for (id, v) in db.vendor {
+            if out.vendor.get(&id).is_none_or(|old| v.time > old.time) {
+                out.vendor.insert(id, v);
+            }
+        }
     }
     out
 }

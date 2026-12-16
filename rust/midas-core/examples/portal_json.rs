@@ -10,6 +10,8 @@
 //! cargo run -p midas-core --example portal_json -- logs
 //! cargo run -p midas-core --example portal_json -- chars
 //! cargo run -p midas-core --example portal_json -- ledger
+//! cargo run -p midas-core --example portal_json -- crafting
+//! cargo run -p midas-core --example portal_json -- recipes Player-6933-00161842 Cooking
 //! cargo run -p midas-core --example portal_json -- holdings [query]
 //! ```
 //! Reads the same files as the app (WOW_DIR, MIDAS_DB), read-only.
@@ -50,9 +52,21 @@ fn main() {
         Some("logs") => serde_json::to_string(&snap.logs()),
         Some("chars") => serde_json::to_string(&snap.chars()),
         Some("ledger") => serde_json::to_string(&snap.ledger()),
+        Some("crafting") => serde_json::to_string(&snap.crafting()),
+        Some("recipes") => serde_json::to_string(&snap.recipes(
+            arg(1).expect("recipes needs a character GUID"),
+            arg(2),
+            false,
+            "now",
+            true,
+            now as i64,
+        )),
+        Some("queue") => serde_json::to_string(
+            &snap.craft_queue(arg(1).expect("queue needs a character GUID"), now as i64),
+        ),
         Some("holdings") => serde_json::to_string(&snap.holdings(arg(1).unwrap_or(""), 100)),
         _ => {
-            eprintln!("usage: portal_json state | search <query> [ah] | item <id> | groups [ah] | scans | logs | chars | holdings [query] | ledger");
+            eprintln!("usage: portal_json state | search <query> [ah] | item <id> | groups [ah] | scans | logs | chars | holdings [query] | ledger | crafting | recipes <guid> [prof] | queue <guid>");
             std::process::exit(2);
         }
     };
