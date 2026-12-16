@@ -653,7 +653,7 @@ if cp and cp.list then
   for _, d in ipairs(cp.data) do if d.name == "Flask" then flask = d end end
   check("Craft costs the reagent at the vendor price", flask and flask.parts[2].source == "vendor" and flask.parts[2].each == 1000)
   check("and the detail marks it vendor", (function()
-    for _, r in ipairs(cp.detail.rows) do if (r.l:GetText() or ""):find("vendor", 1, true) then return true end end
+    for _, r in ipairs(cp.detail.rows) do if (r.m:GetText() or ""):find("vendor", 1, true) then return true end end
   end)())
   cp.detail.crafts:SetText("2")
   local before2 = #searches
@@ -666,16 +666,16 @@ if cp and cp.list then
     and sp.planLine:GetText():find("4x", 1, true) ~= nil)
   MidasDB.vendor = nil
 
-  -- Craft tab recalculates: Refresh button, and by itself when prices change while it's open
+  -- Craft tab recalculates by itself when prices change while it's open (no Refresh button)
   try("back to Craft", ns.UI.Select, "craft")
-  check("there's a Refresh button", cp.refreshBtn ~= nil)
+  check("no Refresh button", cp.refreshBtn == nil)
   try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
   check("the Buy list prices reagents today and names the usual price when it differs", (function()
     local head, usual = false, false
     for _, r in ipairs(cp.detail.rows) do
       local t = r.l:GetText() or ""
-      if t:find("today, each", 1, true) then head = true end
-      if t:find("usually", 1, true) then usual = true end
+      if t:find("Buy", 1, true) and (r.r:GetText() or ""):find("today", 1, true) and (r.m:GetText() or ""):find("usually", 1, true) then head = true end
+      if t:find("x ", 1, true) and (r.m:GetText() or ""):find("%d") then usual = true end   -- a reagent with its usual price
     end
     return head and usual
   end)())
@@ -688,9 +688,9 @@ if cp and cp.list then
   for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
   check("the open Craft tab recalculates when prices change", now1 and now1 < 0)
   db[20].m, db[20].h = savedM, savedH
-  try("click Refresh", cp.refreshBtn._scripts.OnClick, cp.refreshBtn)
+  try("prices changed back", ns.OnPricesChanged)
   for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
-  check("Refresh recalculates", now1 and now1 > 0)
+  check("and again when they change back", now1 and now1 > 0)
 end
 
 -- Crafting queue: queue from the Craft tab, reagents added up against your bags, count down on a craft, shop

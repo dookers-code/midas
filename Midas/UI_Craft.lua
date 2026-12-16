@@ -32,12 +32,19 @@ local function itemName(id)
   return (ns.ItemName and ns.ItemName(id)) or (MidasDB.names and MidasDB.names[id]) or ("item " .. tostring(id))
 end
 
--- The detail pane: a column of label/value lines plus a wrapped block for the warnings.
+-- The detail pane: label/value lines plus a wrapped block for the warnings. A line with a third value (the
+-- reagents' usual price) shows it in a middle column, and its label gets narrower to make room.
+local VALUE_W, MIDDLE_W = 96, 84
 local function setLines(lines)
   local d = panel.detail
   for i, row in ipairs(d.rows) do
     local line = lines[i]
+    local middle = line and line[3]
+    row.l:ClearAllPoints()
+    row.l:SetPoint("TOPLEFT", 12, row.y)
+    row.l:SetPoint("RIGHT", d, "RIGHT", -(12 + VALUE_W + (middle and MIDDLE_W or 0) + 4), 0)
     row.l:SetText(line and line[1] or "")
+    row.m:SetText(middle or "")
     row.r:SetText(line and line[2] or "")
   end
 end
@@ -56,19 +63,20 @@ local function showDetail(e)
   d.sub:SetText(e.prof .. (e.recipe.learned and "" or "  |cffe66767not known yet|r"))
 
   local H = "|cffe0b44a"
-  -- each reagent at TODAY's price (right; green at or under its usual price, orange over), usual price beside it
-  local lines = { { H .. "Buy|r  |cff999999today, each|r" } }
+  -- each reagent at TODAY's price (right; green at or under its usual price, orange over), its usual price in
+  -- the middle column when it differs, "vendor" when a merchant sells it cheaper
+  local lines = { { H .. "Buy|r  |cff999999each|r", "|cff8d8c84today|r", "|cff8d8c84usually|r" } }
   for _, p in ipairs(e.parts) do
-    local note
-    if p.source == "vendor" then note = "  |cff88ccffvendor|r"
+    local middle = ""
+    if p.source == "vendor" then middle = "|cff88ccffvendor|r"
     elseif p.each and p.today and math.abs(p.today - p.each) >= 1 then
-      note = "  |cff999999usually " .. ns.Money(p.each) .. "|r"
-    else note = "" end
+      middle = "|cff8d8c84" .. ns.MoneyShort(p.each) .. "|r"
+    end
     local right = "|cffe66767no price|r"
     if p.today then
       right = ((p.each and p.today > p.each + 0.5) and "|cffffaa00" or "|cff3fb27f") .. ns.Money(p.today) .. "|r"
     end
-    lines[#lines + 1] = { ("%dx %s%s"):format(p.q, itemName(p.id), note), right }
+    lines[#lines + 1] = { ("%dx %s"):format(p.q, itemName(p.id)), right, middle }
   end
   lines[#lines + 1] = { "|cffaaaaaaAll reagents today|r", e.costToday and ns.Money(e.costToday) or "|cff999999?|r" }
   if e.costToday and math.abs(e.costToday - e.cost) >= 1 then
@@ -127,8 +135,8 @@ local function refresh()
     -- when the prices were last updated: the newest scan of this AH, so it's clear how fresh the numbers are
     local last = key and MidasDB.lastScan and MidasDB.lastScan[key]
     local newest = last and math.max(last.full or 0, last.quick or 0) or 0
-    panel.summary:SetText(("%d recipes, |cff3fb27f%d profitable today|r  |cff999999%s prices, scanned %s|r"):format(
-      #rows, good, key and ns.AHLabel(key) or "no", newest > 0 and ns.Ago(newest) or "never"))
+    panel.summary:SetText(("%d recipes, |cff3fb27f%d profitable today|r   |cff8d8c84prices scanned %s|r"):format(
+      #rows, good, newest > 0 and ns.Ago(newest) or "never"))
   end
   panel.profBtn:SetText((panel.prof or "All professions") .. " v")
   for _, h in ipairs(panel.heads) do
@@ -169,16 +177,16 @@ UI.RegisterPanel("craft", "Craft", function(f)
   panel.known:SetScript("OnClick", function(self) panel.knownOnly = self:GetChecked() and true or false; refresh() end)
   local kl = UI.Text(f, "Known only", "GameFontNormal")
   kl:SetPoint("LEFT", panel.known, "RIGHT", 2, 0)
-  panel.refreshBtn = UI.Button(f, "Refresh", 76, 22, function() refresh() end)
-  panel.refreshBtn:SetPoint("TOPRIGHT", -10, -10)
-  panel.queueBtn = UI.Button(f, "Queue (0)", 84, 22, function()
+  -- no Refresh button: the tab recalculates whenever its numbers could have changed (ns.OnCraftsChanged)
+  panel.queueBtn = UI.Button(f, "Queue (0)", 90, 22, function()
     if ns.QueueWindow then ns.QueueWindow.Toggle() end
   end)
-  panel.queueBtn:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -6, 0)
+  panel.queueBtn:SetPoint("TOPRIGHT", -10, -10)
   if ns.Queue then panel.queueBtn:SetText(("Queue (%d)"):format(ns.Queue.Count())) end
   panel.summary = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.summary:SetPoint("LEFT", kl, "RIGHT", 16, 0)
-  panel.summary:SetPoint("RIGHT", panel.refreshBtn, "LEFT", -96, 0)   -- leaves room for Queue (N)
+  panel.summary:SetPoint("LEFT", kl, "RIGHT", 20, 0)
+  panel.summary:SetPoint("RIGHT", panel.queueBtn, "LEFT", -10, 0)
+  panel.summary:SetWordWrap(false)
 
   -- list headers: click to sort, click again to flip
   panel.heads = {}
@@ -259,13 +267,19 @@ UI.RegisterPanel("craft", "Craft", function(f)
     local y = -50 - (i - 1) * 16
     local l = UI.Text(det, "", "GameFontHighlightSmall")
     l:SetPoint("TOPLEFT", 12, y)
-    l:SetPoint("RIGHT", det, "RIGHT", -96, 0)
+    l:SetPoint("RIGHT", det, "RIGHT", -(12 + VALUE_W + 4), 0)
     l:SetWordWrap(false)
+    local m = UI.Text(det, "", "GameFontHighlightSmall")   -- the reagents' usual price
+    m:SetPoint("TOPRIGHT", -(12 + VALUE_W), y)
+    m:SetWidth(MIDDLE_W)
+    m:SetJustifyH("RIGHT")
+    m:SetWordWrap(false)
     local r = UI.Text(det, "", "GameFontHighlightSmall")
     r:SetPoint("TOPRIGHT", -12, y)
-    r:SetWidth(84)
+    r:SetWidth(VALUE_W)
     r:SetJustifyH("RIGHT")
-    det.rows[i] = { l = l, r = r }
+    r:SetWordWrap(false)
+    det.rows[i] = { l = l, m = m, r = r, y = y }
   end
   det.warn = UI.Text(det, "", "GameFontHighlightSmall")
   det.warn:SetPoint("TOPLEFT", 12, -50 - 18 * 16 - 6)
