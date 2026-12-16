@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::archive::{self, ArchiveInfo};
 use crate::ledger;
-use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
+use crate::prices::{ah_label, trend, PricePoint, TREND_DAYS};
 use crate::query::{self, Row};
 use crate::saved::{self, Group, GroupEntry, ItemId, MidasDb, Scan};
 
@@ -387,7 +387,7 @@ impl Data {
                         id,
                         name: self.db.names.get(&id).cloned(),
                         min: rec.min,
-                        mv: market_value(&rec.history).unwrap_or(0.0),
+                        mv: rec.market_value().unwrap_or(0.0),
                         qty: rec.qty,
                         seen: rec.seen,
                         trend: trend(&points, current, now, TREND_DAYS),

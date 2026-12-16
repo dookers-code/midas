@@ -22,8 +22,41 @@ local function median(t)
   return (c[h] + c[h + 1]) / 2
 end
 
+-- Market value looks at the last week only: 14 samples 6 hours apart can reach back weeks, and then a
+-- price that crashed (Craftsman's Writs in December 2026) kept its old value for days. The week is counted
+-- back from the item's newest sample, not from today, so an item you haven't scanned lately keeps the value
+-- of its last week. Fewer than 3 samples in it: the newest 3 instead. A sample without a time counts as old.
+-- The tools/portal.py and rust/midas-core (prices.rs) versions follow the same rule.
+ns.MV_WINDOW = 7 * 86400
+ns.MV_MIN_RECENT = 3
+
+-- The samples market value is taken from: h = rec.h, ht = rec.ht (times; may have holes, or be nil).
+function ns.RecentSamples(h, ht)
+  if not h then return {} end
+  local n = #h
+  local newest
+  if ht then
+    for i = 1, n do
+      local t = ht[i]
+      if t and (not newest or t > newest) then newest = t end
+    end
+  end
+  if not newest then return h end   -- no times at all: every sample, as before
+  local keep = {}
+  for i = 1, n do
+    local t = ht[i]
+    if t and t >= newest - ns.MV_WINDOW then keep[#keep + 1] = h[i] end
+  end
+  if #keep >= ns.MV_MIN_RECENT then return keep end
+  keep = {}
+  for i = math.max(1, n - ns.MV_MIN_RECENT + 1), n do keep[#keep + 1] = h[i] end
+  return keep
+end
+
 -- Robust market value: ignore samples far from the median (one-off crashes or spikes), average the rest.
-function ns.MarketValue(h)
+-- With `ht` (the samples' times), only the recent ones count: see ns.RecentSamples.
+function ns.MarketValue(h, ht)
+  if ht then h = ns.RecentSamples(h, ht) end
   if not h or #h == 0 then return nil end
   if #h < 3 then local s = 0 for _, v in ipairs(h) do s = s + v end return s / #h end
   local med = median(h)
@@ -135,12 +168,18 @@ function ns.AHLabel(ahKey) return ahKey:match("([^|]+)$") or ahKey end
 -- Bargains (#23): after a scan, the items whose lowest listing is far below their market value. Compared with
 -- the market value from *before* this scan, so a cheap listing can't drag its own yardstick down.
 ns.BARGAIN_MIN_MV = 100      -- items worth under 1s aren't worth the trip
-ns.BARGAIN_MIN_SAMPLES = 3   -- with fewer samples the market value is a plain average: too easily wrong
+ns.BARGAIN_MIN_SAMPLES = 3   -- recent samples needed: with fewer the market value is a plain average, too easily wrong
 ns.BARGAIN_MAX = 50          -- the list keeps the deepest discounts only
+ns.BARGAIN_LATELY = 3        -- "lately": the median of the newest 3 samples
 
 -- items: { [itemID] = { lowest, quantity, auctions } } from a scan; db: MidasDB.prices[ahKey] before the scan
 -- updates it; pct: how far under market value (50 = half price or less). Returns { { id, p, mv, q, off } },
--- deepest discount first; `off` is the share under market (0.6 = 60% under).
+-- deepest discount first; `off` is the share under market (0.6 = 60% under), `lately` the median of the newest
+-- samples.
+--
+-- A bargain is a cheap listing in a steady market, not a market that fell. So the lowest must also be `pct`
+-- under the price lately, and the price lately must not already be under half the market value: when it is,
+-- the item crashed (the Craftsman's Writs of December 2026 kept looking 99% off for days).
 function ns.FindBargains(items, db, pct)
   local out = {}
   if not (db and pct and pct > 0) then return out end
@@ -148,10 +187,16 @@ function ns.FindBargains(items, db, pct)
   for id, row in pairs(items) do
     local rec = db[id]
     local h = rec and rec.h
-    local mv = h and #h >= ns.BARGAIN_MIN_SAMPLES and ns.MarketValue(h)
+    local recent = h and ns.RecentSamples(h, rec.ht)
+    local mv = recent and #recent >= ns.BARGAIN_MIN_SAMPLES and ns.MarketValue(recent)
     local p = row[1]
     if mv and mv >= ns.BARGAIN_MIN_MV and p and p > 0 and p <= mv * limit then
-      out[#out + 1] = { id = id, p = p, mv = mv, q = row[2] or 0, off = 1 - p / mv }
+      local last = {}
+      for i = math.max(1, #h - ns.BARGAIN_LATELY + 1), #h do last[#last + 1] = h[i] end
+      local lately = median(last)
+      if lately and p <= lately * limit and lately >= mv / 2 then
+        out[#out + 1] = { id = id, p = p, mv = mv, lately = lately, q = row[2] or 0, off = 1 - p / mv }
+      end
     end
   end
   table.sort(out, function(a, b)
@@ -262,7 +307,7 @@ function ns.LookupItem(itemID)
   local out = {}
   for ahKey, db in pairs(MidasDB.prices or {}) do
     local rec = db[itemID]
-    if rec then out[#out + 1] = { key = ahKey, label = ns.AHLabel(ahKey), rec = rec, mv = ns.MarketValue(rec.h) } end
+    if rec then out[#out + 1] = { key = ahKey, label = ns.AHLabel(ahKey), rec = rec, mv = ns.MarketValue(rec.h, rec.ht) } end
   end
   table.sort(out, function(a, b) return a.rec.t > b.rec.t end)
   return out

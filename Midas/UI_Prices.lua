@@ -31,7 +31,7 @@ local function loadAll()
   for id, rec in pairs(db) do
     rows[#rows + 1] = {
       id = id, name = ns.ItemName(id), ci = Q.ItemClass(id),
-      mv = ns.MarketValue(rec.h) or 0, m = rec.m or 0, q = rec.q or 0, t = rec.t or 0,
+      mv = ns.MarketValue(rec.h, rec.ht) or 0, m = rec.m or 0, q = rec.q or 0, t = rec.t or 0,
     }
   end
   return rows

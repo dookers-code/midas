@@ -19,7 +19,7 @@ use crate::chars::{self, CharsView, WhereRow};
 use crate::crafting::{self, CraftChar, QueueView, RecipeRow};
 use crate::data::{self, ArchiveMode, Data, LoadReport, ScanInfo, SearchResult, SortKey};
 use crate::ledger::{self, LedgerView};
-use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
+use crate::prices::{ah_label, trend, PricePoint, TREND_DAYS};
 use crate::query::Row;
 use crate::saved::{self, Group, GroupEntry, ItemId, LastScan};
 use crate::timing;
@@ -235,7 +235,7 @@ impl Snapshot {
                 key: key.to_string(),
                 label: label.to_string(),
                 min,
-                mv: rec.and_then(|r| market_value(&r.history)),
+                mv: rec.and_then(|r| r.market_value()),
                 qty: rec.map(|r| r.qty),
                 seen: rec.map(|r| r.seen).filter(|&t| t != 0),
                 trend: trend(&points, min, now, TREND_DAYS),

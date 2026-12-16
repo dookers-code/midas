@@ -14,6 +14,16 @@ def check(name, cond):
 check("mv empty", P.market_value([]) is None)
 check("mv two", P.market_value([100, 300]) == 200)
 check("mv outlier", P.market_value([100, 110, 90, 1000]) == 100)
+# the last week only (the same cases as tests/test_search.lua and prices.rs)
+D = 86400
+crash_h = [7712, 7375, 7232, 6015, 4698, 7097, 5500, 8999, 195, 1500, 1000, 45, 45, 40]
+crash_t = [1 * D, 2 * D, 2.3 * D, 4 * D, 5 * D, 6 * D, 7 * D, 9 * D, 13 * D, 15 * D, 15.2 * D, 16 * D, 16.3 * D, 17 * D]
+check("recent: the week before the newest sample", len(P.recent_samples(crash_h, crash_t)) == 6)
+check("mv of a crashed item follows the last week", P.market_value(crash_h, crash_t) == 195)
+check("mv without times: every sample", P.market_value(crash_h) == P.market_value(crash_h, []) and P.market_value(crash_h) > 5000)
+check("fewer than 3 in the week: the newest 3", P.recent_samples([10, 20, 30, 40], [1 * D, 2 * D, 3 * D, 30 * D]) == [20, 30, 40])
+check("a sample without a time counts as old", P.recent_samples([10, 20, 30, 40], [None, None, None, 30 * D]) == [20, 30, 40])
+check("the edge of the window counts", P.recent_samples([1, 2, 3, 4], [0, 7 * D, 8 * D, 14 * D]) == [2, 3, 4])
 
 # AH labels, including legacy keys
 check("label new", P.ah_label("6933|1|Alliance") == "Alliance")

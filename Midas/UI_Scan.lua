@@ -2,7 +2,7 @@ local _, ns = ...
 local UI = ns.UI
 
 local FULL_COOLDOWN = 15 * 60   -- observed: a full scan worked 16 min after the previous one; hint only, never enforced
-local MAX_ROWS = 5   -- auction houses listed (one per faction / neutral AH you scan); bargains go below
+local MAX_ROWS = 3   -- auction houses listed (Alliance, Horde, neutral at most); bargains go below
 local COLS = {  -- title, x, width
   { "Auction house", 14, 100 }, { "Last scanned at", 120, 130 }, { "Items", 255, 60 },
   { "Last full scan", 325, 110 }, { "Cooldown (est.)", 445, 125 }, { "Last quick scan", 580, 120 },
@@ -141,7 +141,7 @@ UI.RegisterPanel("scan", "Scan", function(f)
   -- Bargains from the last scan: a short list, each a click away from a live search on the Shopping tab.
   -- Buying stays there, two clicks (Buy, Confirm): nothing here buys.
   local bh = UI.Text(f, "Bargains", "GameFontNormal")
-  bh:SetPoint("TOPLEFT", 14, -326)
+  bh:SetPoint("TOPLEFT", 14, -290)
   panel.bargainInfo = UI.Text(f, "", "GameFontHighlightSmall")
   panel.bargainInfo:SetPoint("LEFT", bh, "RIGHT", 10, 0)
   panel.bargainInfo:SetWidth(470)
@@ -154,17 +154,17 @@ UI.RegisterPanel("scan", "Scan", function(f)
     for i, d in ipairs(b.list) do ids[i] = d.id end
     ns.ShopForItems("Bargains", ids)
   end)
-  panel.shopAll:SetPoint("TOPRIGHT", -14, -322)
+  panel.shopAll:SetPoint("TOPRIGHT", -14, -286)
   local BCOLS = { { "Item", 4 }, { "Lowest", 330 }, { "Market value", 440 }, { "Under", 560 }, { "Listed", 640 } }
   for _, c in ipairs(BCOLS) do
     local hd = UI.Text(f, c[1], "GameFontNormalSmall")
-    hd:SetPoint("TOPLEFT", 14 + c[2], -350)
+    hd:SetPoint("TOPLEFT", 14 + c[2], -314)
   end
   local holder = CreateFrame("Frame", nil, f)
-  holder:SetPoint("TOPLEFT", 14, -366)
+  holder:SetPoint("TOPLEFT", 14, -330)
   holder:SetPoint("BOTTOMRIGHT", -14, 6)
   panel.bargainList = UI.List(holder, {
-    rows = 5,
+    rows = 6,   -- 6 x 20 px fit the 126 px from -330 to the bottom
     build = function(row)
       row.cols = {}
       local widths = { 320, 105, 115, 75, 70 }

@@ -63,6 +63,20 @@ load("Midas/Prices.lua")
 check("MV nil for empty", ns.MarketValue({}) == nil)
 check("MV plain average under 3 samples", ns.MarketValue({ 100, 200 }) == 150)
 check("MV drops outliers", math.abs(ns.MarketValue({ 100, 102, 98, 101, 5000, 2 }) - 100.25) < 0.01)
+-- the last week only, counted back from the newest sample (the same cases are in test_portal.py and prices.rs)
+local D = 86400
+local crashH = { 7712, 7375, 7232, 6015, 4698, 7097, 5500, 8999, 195, 1500, 1000, 45, 45, 40 }
+local crashT = { 1 * D, 2 * D, 2.3 * D, 4 * D, 5 * D, 6 * D, 7 * D, 9 * D, 13 * D, 15 * D, 15.2 * D, 16 * D, 16.3 * D, 17 * D }
+check("recent: only the 7 days before the newest sample", #ns.RecentSamples(crashH, crashT) == 6)
+check("MV of a crashed item follows the last week (195), not the old 70s", ns.MarketValue(crashH, crashT) == 195)
+check("MV without times: every sample, as before", math.abs(ns.MarketValue(crashH) - ns.MarketValue(crashH, nil)) < 1e-9
+  and ns.MarketValue(crashH) > 5000)
+local sparse = ns.RecentSamples({ 10, 20, 30, 40 }, { 1 * D, 2 * D, 3 * D, 30 * D })
+check("fewer than 3 in the week: the newest 3", #sparse == 3 and sparse[1] == 20 and sparse[3] == 40)
+local holes = ns.RecentSamples({ 10, 20, 30, 40 }, { [4] = 30 * D })
+check("a sample without a time counts as old", #holes == 3 and holes[1] == 20)
+check("untouched when every sample is recent", #ns.RecentSamples({ 1, 2, 3 }, { D, 2 * D, 3 * D }) == 3)
+check("the edge of the window counts", #ns.RecentSamples({ 1, 2, 3, 4 }, { 0, 7 * D, 8 * D, 14 * D }) == 3)
 check("Money format (letters when the setting is off/unavailable)", ns.Money(123456) == "12|cffffd100g|r 34|cffc0c0c0s|r 56|cffeda55fc|r")
 ns.S = function(k) return k == "moneyIcons" end
 check("Money format with icons", ns.Money(123456) == "12|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 34|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 56|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t")
