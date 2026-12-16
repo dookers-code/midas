@@ -77,6 +77,7 @@ Items marked *(verified)* were confirmed in the running game.
   housing furniture (Alchemy Laboratory, Iron Oven).
 - `TRADE_SKILL_LIST_UPDATE` keeps firing while a window is open (Cooking was re-read 3 times in 6 s); harmless, since a
   read only replaces the profession's own record.
+- **A recipe ID is its craft spell ID** *(verified 2026-12-14)*: crafting 20 Elixir of the Mongoose fired `UNIT_SPELLCAST_SUCCEEDED` with spell ID 17571, the recipe ID, once per craft (`queueLog`). The crafting queue counts down on it.
 
 ## UI and game-UI quirks
 - Frames with backdrops need `BackdropTemplate`. Edit boxes fire `OnTextChanged` when `SetText` is called (the Post tab relies on it).

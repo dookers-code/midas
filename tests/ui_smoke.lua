@@ -376,9 +376,16 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("price suggested just under the cheapest listing (480 minus the 1c default undercut)", ns.Post.ParseMoney(pp.priceBox:GetText()) == 479)
   check("no warning for a sane price", pp.warn:GetText() == "")
   check("cost block: labels and amounts are separate aligned columns with matching line counts",
-    pp.calcL:GetText():find("Total if all sell", 1, true) ~= nil and pp.calcL:GetText():find("Deposit", 1, true) ~= nil
-    and pp.calcL:GetText():find("After 5% cut", 1, true) ~= nil
-    and select(2, pp.calcL:GetText():gsub("\n", "\n")) == select(2, pp.calcR:GetText():gsub("\n", "\n")))
+    (pp.CalcText()):find("Total if all sell", 1, true) ~= nil and (pp.CalcText()):find("Deposit", 1, true) ~= nil
+    and (pp.CalcText()):find("After 5% cut", 1, true) ~= nil
+    and select(2, (pp.CalcText()):gsub("\n", "\n")) == select(2, select(2, pp.CalcText()):gsub("\n", "\n")))
+  check("every amount sits on its own row (multi-line text showed only its first line in game)", (function()
+    for i = 1, 3 do
+      local r = pp.calcRows[i].r:GetText() or ""
+      if r == "" or r:find("\n", 1, true) then return false end
+    end
+    return true
+  end)())
 
   -- a sane post goes straight through, with the protected call first
   ahQueried = {}
@@ -624,6 +631,58 @@ if cp and cp.list then
   check("Refresh recalculates", now1 and now1 > 0)
 end
 
+-- Crafting queue: queue from the Craft tab, reagents added up against your bags, count down on a craft, shop
+local qw = ns.QueueWindow
+if cp and cp.list and qw then
+  ns.Queue.Clear()
+  local inBags = { [10] = 5 }
+  local savedCount = C_Item.GetItemCount
+  C_Item.GetItemCount = function(id) return inBags[id] or 0 end
+  try("craft tab for the queue", ns.UI.Select, "craft")
+  local function clickRecipe(name)
+    for _, row in ipairs(cp.list.rows) do
+      local d = rawget(row, "data")
+      if d and d.name == name then try("select " .. name, row._scripts.OnClick, row); return true end
+    end
+  end
+  clickRecipe("Flask"); cp.detail.crafts:SetText("2")
+  try("queue 2 Flasks", cp.detail.queue._scripts.OnClick, cp.detail.queue)
+  check("queueing opens the window", qw.frame and qw.frame._shown == true)
+  clickRecipe("Snack"); cp.detail.crafts:SetText("3")
+  try("queue 3 Snacks", cp.detail.queue._scripts.OnClick, cp.detail.queue)
+  check("the Craft tab's Queue button counts crafts", cp.queueBtn:GetText() == "Queue (5)")
+  local s = qw.data
+  check("both recipes are listed", s and #s.entries == 2 and s.entries[1].e.name == "Flask" and s.entries[2].n == 3)
+  local r = {}
+  for _, x in ipairs(s.reagents) do r[x.id] = x end
+  -- Flask x2: 10 of item 10, 4 of item 11; Snack x3: 3 of item 10
+  check("reagents added up across recipes", r[10].need == 13 and r[11].need == 4)
+  check("what's in the bags comes off", r[10].have == 5 and r[10].buy == 8)
+  check("totals are shown", qw.totalsR:GetText():find("|cff55ff55+", 1, true) ~= nil)
+
+  -- + and -, then a finished craft counts down
+  try("+ on Flask", qw.entries.rows[1].plus._scripts.OnClick, qw.entries.rows[1].plus)
+  check("+ adds a craft", ns.Queue.List()[1].n == 3)
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", 1)   -- recipe 1 is the Flask
+  check("crafting a Flask takes one off", ns.Queue.List()[1].n == 2)
+
+  -- Shop for missing: only what's still needed goes to the Shopping tab
+  try("Shop for missing", qw.shop._scripts.OnClick, qw.shop)
+  check("Shopping opens with the queue's list", ns.UI.current == "shopping" and sp.plan and sp.plan.title:find("crafting queue", 1, true))
+  check("with only the missing amounts", sp.plan.items[10].need == 8 and sp.plan.items[11].need == 4)
+  pump(clock + 30)
+
+  -- remove and clear
+  try("remove Snack", qw.entries.rows[2].remove._scripts.OnClick, qw.entries.rows[2].remove)
+  check("x removes an entry", #ns.Queue.List() == 1)
+  try("clear", qw.clear._scripts.OnClick, qw.clear)
+  check("Clear empties the queue and says how to fill it", #ns.Queue.List() == 0 and qw.empty._shown == true)
+  check("an empty queue can't shop", qw.shop:IsEnabled() == false or qw.data.plan == nil)
+  try("/midas queue", _G.SlashCmdList.MIDAS, "queue")
+  check("/midas queue toggles the window", qw.frame._shown == false)
+  C_Item.GetItemCount = savedCount
+end
+
 -- Post tab: posting something you craft shows what it cost to make, the break-even, and profit vs that cost.
 -- "Bad Idea" (recorded above) makes item 10 from 1x item 11 (usual 1500): break-even 1500 / 0.95 = 1579 each.
 if pp and pp.postBtn then
@@ -632,18 +691,18 @@ if pp and pp.postBtn then
   for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 10 then brow = row end end
   if brow then try("select the crafted item", brow._scripts.OnClick, brow) end
   pump(clock + 30)
-  check("Post shows that you craft it, with the cost and break-even",
-    pp.craftInfo:GetText():find("You craft this", 1, true) ~= nil and pp.craftInfo:GetText():find("break-even", 1, true) ~= nil)
+  check("Post shows the break-even first, then what it costs to craft",
+    pp.craftInfo:GetText():find("^|cffffd100Break%-even") ~= nil and pp.craftInfo:GetText():find("crafted", 1, true) ~= nil)
   pp.qtyBox:SetText("10"); pp.priceBox:SetText("5s")      -- 5s each: under the ~15.8s break-even
   check("a price under the crafting cost gets a warning", pp.warn:GetText():find("Under what it costs you to craft", 1, true) ~= nil)
-  check("the cost block adds profit vs craft cost (negative here)", pp.calcL:GetText():find("Craft profit", 1, true) ~= nil
-    and pp.calcR:GetText():find("|cffff6666-", 1, true) ~= nil)
+  check("the cost block adds profit vs craft cost (negative here)", (pp.CalcText()):find("Craft profit", 1, true) ~= nil
+    and select(2, pp.CalcText()):find("|cffff6666-", 1, true) ~= nil)
   pp.priceBox:SetText("20s")
   check("over break-even: no craft warning, and a green profit", not pp.warn:GetText():find("Under what it costs", 1, true)
-    and pp.calcR:GetText():find("|cff55ff55", 1, true) ~= nil)
+    and select(2, pp.CalcText()):find("|cff55ff55", 1, true) ~= nil)
   MidasDB.recipes = nil
   try("select it again", brow._scripts.OnClick, brow)
-  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not pp.calcL:GetText():find("Craft profit", 1, true))
+  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not (pp.CalcText()):find("Craft profit", 1, true))
 end
 
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)

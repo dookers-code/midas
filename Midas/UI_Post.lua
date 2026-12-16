@@ -96,6 +96,21 @@ local function readBoxes()
   panel.price = P.ParseMoney(panel.priceBox:GetText())
 end
 
+-- Fill the cost block's rows; rows beyond the given lines are emptied.
+local function setCalc(labels, values)
+  for i, row in ipairs(panel.calcRows or {}) do
+    row.l:SetText(labels[i] or "")
+    row.r:SetText(values[i] or "")
+  end
+end
+
+-- The cost block as text (labels, amounts), one line per row: for the smoke test.
+function panel.CalcText()
+  local l, r = {}, {}
+  for i, row in ipairs(panel.calcRows or {}) do l[i], r[i] = row.l:GetText() or "", row.r:GetText() or "" end
+  return table.concat(l, "\n"), table.concat(r, "\n")
+end
+
 local function refreshForm()
   if not panel.title then return end
   local st = panel.sel
@@ -104,7 +119,7 @@ local function refreshForm()
     panel.title:SetText("Select an item from your bags")
     panel.info:SetText("")
     panel.craftInfo:SetText("")
-    panel.calcL:SetText(""); panel.calcR:SetText(""); panel.calcNote:SetText("")
+    setCalc({}, {}); panel.calcNote:SetText("")
     panel.warn:SetText("")
     panel.postBtn:SetEnabled(false)
     panel.clist:SetData({})
@@ -127,8 +142,9 @@ local function refreshForm()
   if c and c.eachToday then
     local usual = (c.eachUsual and math.abs(c.eachUsual - c.eachToday) >= 1)
       and ("  |cff999999(usually %s)|r"):format(ns.Money(c.eachUsual)) or ""
-    panel.craftInfo:SetText(("|cff88ccffYou craft this|r (%s%s): %s each to make today%s   |cffffd100break-even %s|r"):format(
-      c.prof, c.recipe.learned and "" or ", recipe not known", ns.Money(c.eachToday), usual, ns.Money(c.floor)))
+    -- break-even first: it's what matters when picking a price, and the line is cut at 470 px if it's long
+    panel.craftInfo:SetText(("|cffffd100Break-even %s|r   |cff88ccffcrafted%s:|r %s each today%s"):format(
+      ns.Money(c.floor), c.recipe.learned and "" or " (recipe not known)", ns.Money(c.eachToday), usual))
   elseif c then
     panel.craftInfo:SetText(("|cff88ccffYou craft this|r (%s): |cff999999some reagents have no price yet|r"):format(c.prof))
   else
@@ -160,8 +176,7 @@ local function refreshForm()
   elseif not panel.price then
     note = "Enter a price, e.g. 12g 5s or 750c"
   end
-  panel.calcL:SetText(table.concat(labels, "\n"))
-  panel.calcR:SetText(table.concat(values, "\n"))
+  setCalc(labels, values)
   panel.calcNote:SetText(note)
 
   local warns = currentWarnings(f, dep)
@@ -423,18 +438,24 @@ UI.RegisterPanel("post", "Post", function(f)
   end
 
   -- cost lines: labels on the left, amounts right-aligned so the coin icons line up
-  panel.calcL = UI.Text(f, "", "GameFontHighlight")
-  panel.calcL:SetPoint("TOPLEFT", fx, -204)
-  panel.calcL:SetWidth(110)
-  panel.calcL:SetSpacing(6)
-  panel.calcR = UI.Text(f, "", "GameFontHighlight")
-  panel.calcR:SetPoint("TOPLEFT", fx + 110, -204)
-  panel.calcR:SetWidth(130)
-  panel.calcR:SetJustifyH("RIGHT")
-  panel.calcR:SetSpacing(6)
-  panel.calcR:SetWordWrap(false)
+  -- One label + one amount per row. (A single multi-line text per column only showed its first line in game
+  -- once there were four lines with coin icons.)
+  panel.calcRows = {}
+  for i = 1, 4 do
+    local y = -204 - (i - 1) * 20
+    local l = UI.Text(f, "", "GameFontHighlight")
+    l:SetPoint("TOPLEFT", fx, y)
+    l:SetWidth(110)
+    l:SetWordWrap(false)
+    local r = UI.Text(f, "", "GameFontHighlight")
+    r:SetPoint("TOPLEFT", fx + 110, y)
+    r:SetWidth(130)
+    r:SetJustifyH("RIGHT")
+    r:SetWordWrap(false)
+    panel.calcRows[i] = { l = l, r = r }
+  end
   panel.calcNote = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.calcNote:SetPoint("TOPLEFT", fx, -280)   -- under the 4th cost line (Craft profit)
+  panel.calcNote:SetPoint("TOPLEFT", fx, -286)   -- under the 4th cost row (Craft profit)
   panel.calcNote:SetWidth(240)
   panel.calcNote:SetTextColor(0.6, 0.6, 0.6)
   panel.warn = UI.Text(f, "", "GameFontHighlightSmall")

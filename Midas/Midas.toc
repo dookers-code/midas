@@ -19,6 +19,7 @@ Groups.lua
 Chars.lua
 Crafts.lua
 Vendor.lua
+Queue.lua
 UI.lua
 UI_Scan.lua
 UI_Prices.lua
@@ -27,5 +28,6 @@ UI_Shopping.lua
 UI_Post.lua
 UI_Auctions.lua
 UI_Craft.lua
+UI_Queue.lua
 UI_Settings.lua
 UI_AHTab.lua
