@@ -77,10 +77,19 @@ end
 ---------------------------------------------------------------------------
 -- data for the two lists
 ---------------------------------------------------------------------------
+-- The right pane shows one item's listings at a time: the one picked on the left, else the first.
+-- (An "All items" view merged and re-sorted every item's listings on each search step, which got slow.)
+local function ensureSelection()
+  for _, id in ipairs(panel.ids) do
+    if id == panel.selItem then return end
+  end
+  panel.selItem = panel.ids[1]
+end
+
 local function buildListingRows()
   local rows = {}
   for _, id in ipairs(panel.ids) do
-    if not panel.selItem or panel.selItem == id then
+    if panel.selItem == id then
       local ls = liveListings(id)
       if ls then
         local name = ns.ItemName(id)
@@ -110,7 +119,7 @@ local function buildListingRows()
 end
 
 local function buildItemRows()
-  local rows = { { all = true } }
+  local rows = {}
   local key = ahKey()
   local db = key and MidasDB.prices and MidasDB.prices[key]
   for _, id in ipairs(panel.ids) do
@@ -127,17 +136,19 @@ end
 
 local function refreshLists(keepOffset)
   if not panel.llist then return end
+  ensureSelection()
   panel.listings = buildListingRows()
   panel.items = buildItemRows()
-  panel.items[1].total = #panel.listings
   panel.llist:SetData(panel.listings, keepOffset)
   panel.ilist:SetData(panel.items, true)
   panel.empty:SetShown(#panel.ids == 0)
-  panel.noListings:SetShown(#panel.ids > 0 and #panel.listings == 0 and not ns.Live.IsActive())
+  panel.noListings:SetShown(#panel.ids > 0 and #panel.listings == 0)
   -- "no listings" is only true if the server answered; a search that got no answer says so instead
-  local noAnswer = panel.selItem and panel.failed and panel.failed[panel.selItem]
+  local sel = panel.selItem
+  local noAnswer = sel and panel.failed and panel.failed[sel]
+  local pending = sel and ns.Live.IsActive() and not liveListings(sel)
   panel.noListings:SetText(noAnswer and "The server didn't answer for this item (it was busy). Press Search again."
-    or "No listings found for these items.")
+    or pending and "Searching for this item..." or "No listings for this item: sold out.")
 end
 
 local function setSort(k)
@@ -434,8 +445,10 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row:SetScript("OnClick", function(self)
         local d = self.data
         if not d then return end
-        panel.selItem = (not d.all) and d.id or nil
+        panel.selItem = d.id
         panel.selListing = nil
+        -- not searched yet: move it to the front of the running search
+        if ns.Live.IsActive() and not liveListings(d.id) then ns.Live.Prioritize(d.id) end
         prefillQty(panel.selItem)
         refreshLists(false)
         refreshBuy()
@@ -443,12 +456,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     end,
     update = function(row, d)
       row.data = d
-      if d.all then
-        row.bg:SetShown(panel.selItem == nil)
-        row.icon:SetTexture(nil)
-        row.name:SetText("|cffe0b44aAll items|r")
-        row.info:SetText(("|cff999999%d listings|r"):format(d.total or 0))
-      else
+      do
         row.bg:SetShown(panel.selItem == d.id)
         row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
         local it = planItem(d.id)
@@ -468,8 +476,9 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
 
   -- right: every listing
   local cols = {
-    { "Item", "name", 252, 150 }, { "Price", "p", 406, 90 }, { "Qty", "q", 500, 50 },
-    { "vs market", "pct", 554, 70 }, { "Seller", nil, 628, 100 },
+    -- one item at a time (its name is above the buy area), so no Item column
+    { "Price", "p", 252, 96 }, { "Qty", "q", 352, 56 },
+    { "vs market", "pct", 412, 76 }, { "Seller", nil, 492, 200 },
   }
   for _, c in ipairs(cols) do
     local b = CreateFrame("Button", nil, f)
@@ -488,11 +497,11 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row.bg = row:CreateTexture(nil, "BACKGROUND")
       row.bg:SetAllPoints()
       row.bg:SetColorTexture(unpack(UI.SELECTED))
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 4, 0); row.name:SetWidth(148); row.name:SetWordWrap(false)
-      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 158, 0); row.price:SetWidth(90)
-      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 252, 0); row.qty:SetWidth(50)
-      row.pct = UI.Text(row, "", "GameFontHighlight"); row.pct:SetPoint("LEFT", 306, 0); row.pct:SetWidth(70)
-      row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 380, 0); row.owner:SetWidth(100)
+      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(96)
+      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 104, 0); row.qty:SetWidth(56)
+      row.pct = UI.Text(row, "", "GameFontHighlight"); row.pct:SetPoint("LEFT", 164, 0); row.pct:SetWidth(76)
+      row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 244, 0); row.owner:SetWidth(200)
+      row.owner:SetWordWrap(false)
       row.owner:SetTextColor(0.7, 0.7, 0.7)
       row:SetScript("OnClick", function(self)
         if self.listing then
@@ -514,7 +523,6 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     update = function(row, d)
       row.listing = d
       row.bg:SetShown(panel.selListing == d)
-      row.name:SetText(d.name or ("item:" .. d.id))
       row.price:SetText(vsMax(d.p, planItem(d.id), true))
       row.qty:SetText(tostring(d.q))
       if d.mv > 0 then

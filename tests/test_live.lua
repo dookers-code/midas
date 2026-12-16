@@ -173,5 +173,16 @@ L.Start({ 2 }, "fast")
 check("second start refused while active", printed[#printed]:find("already running", 1, true) and L.IsActive())
 L.Cancel()
 
+-- Prioritize: a clicked item still waiting in the queue is searched next; the one in flight finishes first
+sentQueries = {}
+commodityListings[5], commodityListings[6], commodityListings[7] = {}, {}, {}
+L.Start({ 1, 5, 6, 7 }, "full", { quiet = true })
+check("prioritize: an item further down moves up", L.Prioritize(7) == true)
+check("prioritize: unknown item", L.Prioritize(99) == false)
+check("prioritize: the item being searched now isn't moved", L.Prioritize(1) == false)
+pump(clock + 60)
+check("prioritize: order 1, 7, 5, 6", table.concat(sentQueries, ",") == "search:1,search:7,search:5,search:6")
+check("prioritize: nothing running", L.Prioritize(5) == false)
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
