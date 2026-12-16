@@ -45,6 +45,8 @@ Items marked *(verified)* were confirmed in the running game.
   nothing; `CancelCommoditiesPurchase(id)` abandons it.
 
 ## Posting *(all verified)*
+- A successful post fires **`AUCTION_HOUSE_AUCTION_CREATED`** with the new auction's ID (seen in `postLog`
+  2026-12-15). Midas still judges success by the bags (below); this event would be a cleaner signal.
 - `PostCommodity` / `PostItem` **return `false` even when the post succeeds** (and when it fails). The return value is
   meaningless. Midas judges success by the items leaving the bags, polling for up to 6 seconds.
 - `C_AuctionHouse.GetItemCommodityStatus` takes the **item location** (`ItemLocation:CreateFromBagAndSlot(bag, slot)`), *not* an
@@ -69,6 +71,16 @@ Items marked *(verified)* were confirmed in the running game.
   same read code and no error logged. Not reproduced since. Midas now keeps the last good data when the backpack shows
   0 slots, or when gold reads 0 at login/logout for a character that had gold, and logs it in `charLog` as
   "skipped" / "not loaded, kept". If such a line ever shows up, it records when it happened.
+
+## Mail *(verified 2026-12-15, `probe.invoice`)*
+- `GetInboxInvoiceInfo(i)` exists. Returns invoiceType, itemName, playerName, bid, buyout, deposit, consignment,
+  moneyDelay, etaHour, etaMin, count, and a boolean. On a **buyer** invoice, `bid` was the price paid (5c) and
+  `buyout` was **1**, a flag rather than a price. Midas takes the larger of the two as the amount. A seller
+  invoice ("Auction successful") hasn't been seen yet.
+- AH mail lasts **30 days**: a fresh mail had `daysLeft` = 29.99995 (a float), so `now - (30 - daysLeft) * 86400`
+  is when it was sent.
+- **Commodities you buy arrive by mail**, from "Alliance Auction House", subject "Auction won: <item>", with the
+  item attached (not straight into the bags).
 
 ## Professions *(verified 2026-12-14, `probe.craft` from Alchemy, Cooking, First Aid, Herbalism, Fishing)*
 - The modern `C_TradeSkillUI` is the one to use; the classic `GetTradeSkillInfo` / `GetNumTradeSkills` are nil. It only
@@ -104,6 +116,11 @@ Items marked *(verified)* were confirmed in the running game.
 
 ## Troubleshooting
 **SavedVariables are only written on `/reload` or logout.** After any test, `/reload` before looking at logs.
+
+**A new file in `Midas.toc` needs a full client restart.** After deploying `Ledger.lua` (2026-12-15), a buy and a
+post recorded nothing; after exiting and restarting WoW, both were recorded. `/reload` picks up changes to files
+the game already knows, not new entries in the TOC. Code that calls a new module must guard it (`if ns.Ledger then`)
+so a missing file fails quietly, and the in-game steps of such a PR must say "restart the game".
 
 Where to look (WSL paths; `<acct>` is your account folder):
 - `…/WTF/Account/<acct>/SavedVariables/!BugGrabber.lua`: Lua errors **and `ADDON_ACTION_BLOCKED` entries** with stack traces.

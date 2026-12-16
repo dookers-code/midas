@@ -84,7 +84,9 @@ function L.ReadSale(i, now)
   local kind, item, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
   if kind ~= "seller" or not item then return nil end
   local _, _, _, _, money, _, daysLeft = GetInboxHeaderInfo(i)
-  local gross = (buyout and buyout > 0) and buyout or bid
+  -- On this client a buyer invoice had bid = the price paid and buyout = 1 (a flag, not a price; seen
+  -- 2026-12-15), so the larger of the two is the amount whichever way a client fills them in.
+  local gross = math.max(tonumber(bid) or 0, tonumber(buyout) or 0)
   return {
     k = "sale", n = item, id = idByName(item), q = count or 1, tot = gross, cut = cut, dep = deposit,
     net = money,

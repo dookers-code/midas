@@ -78,6 +78,17 @@ inbox[#inbox + 1] = saleMail("Unheard Of Thing", 1, 500, 25, 0, 30)
 fire("MAIL_INBOX_UPDATE")
 check("an item Midas doesn't know is kept by name", list()[4].n == "Unheard Of Thing" and list()[4].id == nil)
 
+-- this client's invoices: bid = the amount, buyout = 1 (a flag), seen on a buyer invoice
+inbox[#inbox + 1] = saleMail("Flagged Buyout", 3, 900, 45, 10, 30)
+inbox[#inbox].invoice[5] = 1
+fire("MAIL_INBOX_UPDATE")
+check("a buyout of 1 is a flag: the bid is the sale amount", list()[5].n == "Flagged Buyout" and list()[5].tot == 900)
+-- a buyer invoice ("Auction won") is not a sale
+inbox[#inbox + 1] = { header = { "i", "s", "Alliance Auction House", "Auction won: Charred Wolf Meat", 0, 0, 30, 1 },
+                      invoice = { "buyer", "Charred Wolf Meat", "Seller", 5, 1, 0, 0, 0, 0, 0, 1, false } }
+fire("MAIL_INBOX_UPDATE")
+check("an Auction won mail is not recorded as a sale", #list() == 5)
+
 -- the probe
 check("the probe records raw header and invoice values", MidasDB.probe.invoice and MidasDB.probe.invoice.invoiceApi == true
   and MidasDB.probe.invoice.mails[1].subject ~= nil and MidasDB.probe.invoice.mails[1].invoice[1] ~= nil)
