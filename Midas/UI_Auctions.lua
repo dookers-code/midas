@@ -92,16 +92,63 @@ local function repostNext()
   end
 end
 
+-- The items of your auctions still up, once each: what Check prices searches.
+local function itemsUp()
+  local ids, seen = {}, {}
+  for _, d in ipairs(panel.data) do
+    if d.id and d.advice.verdict ~= "sold" and not seen[d.id] then
+      seen[d.id] = true
+      ids[#ids + 1] = d.id
+    end
+  end
+  return ids
+end
+
+local function updateCheck()
+  if not panel.checkBtn then return end
+  local running = ns.Live.IsActive()
+  if panel.checking and running then return end   -- the button shows the progress
+  panel.checkBtn:SetText(panel.checking and running and "Stop" or "Check prices")
+  panel.checkBtn:SetEnabled((panel.checking or (ns.IsAHOpen() and not running and not ns.IsScanning()
+    and #itemsUp() > 0)) and true or false)
+end
+
 local function refresh()
   if not panel.list then return end
   panel.data = listOwned()
   panel.list:SetData(panel.data, true)
   local n = {}
   for _, d in ipairs(panel.data) do n[d.advice.verdict] = (n[d.advice.verdict] or 0) + 1 end
-  panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffe0b44a%d waiting out a dump|r,  %d fine as they are,  %d sold"):format(
-    #panel.data, n.repost or 0, n.wait or 0, (n.leave or 0) + (n.lowest or 0), n.sold or 0))
+  panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffe0b44a%d waiting|r,  %d fine,  %d sold   |cff8d8c84prices %s|r"):format(
+    #panel.data, n.repost or 0, n.wait or 0, (n.leave or 0) + (n.lowest or 0), n.sold or 0,
+    panel.checkedAt and ("checked " .. ns.Ago(panel.checkedAt)) or "from the last scan"))
   panel.info:SetShown(not ns.IsAHOpen())
   refreshReposts()
+  updateCheck()
+end
+
+-- Check prices: a live search of just the items you have up, so the advice uses the listings as they are
+-- now, without a full scan. The lowest it finds includes your own auctions (yours cheapest = "lowest").
+local function checkPrices()
+  if panel.checking then ns.Live.Cancel("stopped"); return end
+  local ids = itemsUp()
+  if #ids == 0 or ns.Live.IsActive() then return end
+  panel.checking = true
+  panel.checkBtn:SetText("Checking...")
+  ns.Live.Start(ids, "full", { quiet = true, retry = true,
+    onProgress = function(frac)
+      if panel.checking then panel.checkBtn:SetText(("Checking %d%%"):format(math.floor((frac or 0) * 100 + 0.5))) end
+    end,
+    onDone = function(stats, cancelled)
+      panel.checking = false
+      if not cancelled then panel.checkedAt = time() end
+      if stats and (stats.failed or 0) > 0 then
+        ns.Print(("Check prices: no answer for %d item(s) (the server was busy); their advice uses the last scan."):format(stats.failed))
+      end
+      refresh()
+    end })
+  if not ns.Live.IsActive() then panel.checking = false end   -- refused (a scan running, AH closed)
+  updateCheck()
 end
 
 local function query()
@@ -116,8 +163,12 @@ end
 UI.RegisterPanel("auctions", "My auctions", function(f)
   panel.refreshBtn = UI.Button(f, "Refresh", 90, 22, query)
   panel.refreshBtn:SetPoint("TOPLEFT", 10, -10)
+  panel.checkBtn = UI.Primary(UI.Button(f, "Check prices", 110, 22, checkPrices))
+  panel.checkBtn:SetPoint("LEFT", panel.refreshBtn, "RIGHT", 6, 0)
   panel.summary = UI.Text(f, "", "GameFontHighlight")
-  panel.summary:SetPoint("LEFT", panel.refreshBtn, "RIGHT", 16, 0)
+  panel.summary:SetPoint("LEFT", panel.checkBtn, "RIGHT", 14, 0)
+  panel.summary:SetWidth(520)
+  panel.summary:SetWordWrap(false)
   panel.info = UI.Text(f, "Open the auction house to load and cancel your auctions.", "GameFontHighlightSmall")
   panel.info:SetPoint("TOPRIGHT", -16, -14)
   panel.info:SetTextColor(1, 0.6, 0)
