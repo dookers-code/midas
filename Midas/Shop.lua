@@ -9,6 +9,37 @@ local _, ns = ...
 local S = {}
 ns.Shop = S
 
+-- Recent Shopping filters (MidasDB.shopHistory, newest first), offered as suggestions under the filter box.
+S.HISTORY_MAX = 15
+function S.Remember(text)
+  text = (text or ""):match("^%s*(.-)%s*$")
+  if text == "" then return end
+  local h = MidasDB.shopHistory or {}
+  MidasDB.shopHistory = h
+  for i = #h, 1, -1 do
+    if h[i]:lower() == text:lower() then table.remove(h, i) end
+  end
+  table.insert(h, 1, text)
+  while #h > S.HISTORY_MAX do table.remove(h) end
+end
+
+-- Recent filters matching what's typed: those starting with it first, then those containing it; newest first
+-- within each. Empty text: all of them. The text itself isn't suggested back.
+function S.Recent(text, max)
+  text = ((text or ""):match("^%s*(.-)%s*$")):lower()
+  local starts, contains = {}, {}
+  for _, h in ipairs(MidasDB.shopHistory or {}) do
+    local l = h:lower()
+    if l ~= text then
+      local at = l:find(text, 1, true)
+      if at == 1 then starts[#starts + 1] = h elseif at then contains[#contains + 1] = h end
+    end
+  end
+  for _, h in ipairs(contains) do starts[#starts + 1] = h end
+  while #starts > (max or 8) do table.remove(starts) end
+  return starts
+end
+
 local QUOTE_TIMEOUT = 8
 local BUY_TIMEOUT = 10
 

@@ -118,6 +118,19 @@ local function buildListingRows()
   return rows
 end
 
+-- The item's market over the last 3 days against the last 7 (Prices: ns.MarketCompare), coloured like the
+-- desktop app: up red, down green (cheaper lately is good for a buyer). Returns pct text, then a longer line.
+local function marketCompare(id)
+  local key = ahKey()
+  local rec = key and MidasDB.prices and MidasDB.prices[key] and MidasDB.prices[key][id]
+  local pct, short, long = ns.MarketCompare(rec)
+  if not pct then return "", "" end
+  local r = math.floor(pct + 0.5)
+  local color = (r >= 1 and "|cffe66767") or (r <= -1 and "|cff3fb27f") or "|cff8d8c84"
+  local tag = ("%s%s%d%%|r"):format(color, r > 0 and "+" or "", r)
+  return tag, ("|cff8d8c84market 3 days|r %s  |cff8d8c847 days|r %s  %s"):format(ns.MoneyShort(short), ns.MoneyShort(long), tag)
+end
+
 local function buildItemRows()
   local rows = {}
   local key = ahKey()
@@ -129,6 +142,7 @@ local function buildItemRows()
       id = id, name = ns.ItemName(id),
       searched = ls ~= nil or (rec and (rec.q or 0) == 0 and (rec.t or 0) >= panel.startedAt) or false,
       lowest = ls and ls.l[1] and ls.l[1].p or nil, count = ls and #ls.l or 0,
+      trend = (marketCompare(id)),
     }
   end
   return rows
@@ -186,7 +200,8 @@ local function refreshBuy()
     if l then
       panel.sel:SetText(("|cffe0b44a%s|r  %s x%d from %s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?")))
     else
-      panel.sel:SetText(("|cffe0b44a%s|r  |cff999999click a listing to select it|r"):format(name))
+      local _, line = marketCompare(id)
+      panel.sel:SetText(("|cffe0b44a%s|r  %s"):format(name, line ~= "" and line or "|cff999999click a listing to select it|r"))
     end
   else
     panel.sel:SetText("|cff999999Click a listing, or an item on the left.|r")
@@ -350,6 +365,7 @@ local function doSearch()
   if #ids == 0 then return setStatus("Nothing to search: no items match.") end
   if #ids > MAX_ITEMS then return setStatus(("%d items match; narrow it to %d or fewer (add a filter)."):format(#ids, MAX_ITEMS)) end
   panel.ids, panel.selItem, panel.selListing, panel.detailLoading = ids, nil, nil, false
+  ns.Shop.Remember(panel.filterBox:GetText())
   panel.startedAt = time()
   ns.Shop.Reset()
   refreshLists()
@@ -391,6 +407,14 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     UI.Menu(self, entries, function(v)
       panel.source = (v ~= "any") and v or nil
       panel.plan = nil   -- choosing a source leaves the Craft tab's shopping list
+      -- list the group's items straight away, with their 3-day vs 7-day market, before any search
+      local ids = panel.source and resolveIds()
+      if ids and #ids > 0 and #ids <= MAX_ITEMS and not ns.Live.IsActive() then
+        panel.ids, panel.selItem, panel.selListing = ids, nil, nil
+        panel.startedAt = time()   -- older listings aren't shown as live
+        refreshLists()
+        setStatus(("%s: %d items. Press Search for live listings."):format(panel.source.name, #ids))
+      end
       updateControls()
     end)
   end)
@@ -400,7 +424,22 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   lbl:SetPoint("LEFT", panel.sourceBtn, "RIGHT", 12, 0)
   panel.filterBox = UI.EditBox(f, 230, 20)
   panel.filterBox:SetPoint("LEFT", lbl, "RIGHT", 10, 0)
-  panel.filterBox:SetScript("OnEnterPressed", function(self) self:ClearFocus(); doSearch() end)
+  panel.filterBox:SetScript("OnEnterPressed", function(self) UI.HideMenu(); self:ClearFocus(); doSearch() end)
+  -- recent filters as suggestions: while typing, and when clicking into an empty box; pick one to search it
+  local function suggest(box)
+    local list = ns.Shop.Recent(box:GetText())
+    if #list == 0 then return UI.HideMenu() end
+    local entries = {}
+    for i, h in ipairs(list) do entries[i] = { text = h, value = h } end
+    UI.Menu(box, entries, function(v)
+      box:SetText(v)
+      box:ClearFocus()
+      doSearch()
+    end)
+  end
+  panel.filterBox:SetScript("OnTextChanged", function(self, userInput) if userInput then suggest(self) end end)
+  panel.filterBox:HookScript("OnEditFocusGained", function(self) if (self:GetText() or "") == "" then suggest(self) end end)
+  panel.filterBox:HookScript("OnEscapePressed", function() UI.HideMenu() end)
 
   panel.searchBtn = UI.Button(f, "Search", 90, 24, function()
     if ns.Live.IsActive() then ns.Live.Cancel() else doSearch() end
@@ -426,6 +465,8 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
 
   -- left: items (click = filter the listings, no new search)
   UI.Text(f, "Items", "GameFontNormal"):SetPoint("TOPLEFT", 14, -72)
+  local th = UI.Text(f, "3d/7d", "GameFontDisableSmall")   -- over the rows' market 3 days vs 7 days
+  th:SetPoint("TOPLEFT", 122, -76); th:SetWidth(32); th:SetJustifyH("RIGHT")
   local iarea = CreateFrame("Frame", nil, f)
   iarea:SetPoint("TOPLEFT", 6, -92)
   iarea:SetPoint("BOTTOMLEFT", 6, 6)
@@ -439,8 +480,10 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(16, 16)
       row.icon:SetPoint("LEFT", 6, 0)
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(112); row.name:SetWordWrap(false)
-      row.info = UI.Text(row, "", "GameFontHighlightSmall"); row.info:SetWordWrap(false); row.info:SetPoint("RIGHT", -2, 0); row.info:SetWidth(84)
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(90); row.name:SetWordWrap(false)
+      row.trend = UI.Text(row, "", "GameFontHighlightSmall"); row.trend:SetPoint("LEFT", 116, 0); row.trend:SetWidth(32)
+      row.trend:SetJustifyH("RIGHT"); row.trend:SetWordWrap(false)   -- market 3 days vs 7 days
+      row.info = UI.Text(row, "", "GameFontHighlightSmall"); row.info:SetWordWrap(false); row.info:SetPoint("RIGHT", -2, 0); row.info:SetWidth(74)
       row.info:SetJustifyH("RIGHT")
       row:SetScript("OnClick", function(self)
         local d = self.data
@@ -458,6 +501,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row.data = d
       do
         row.bg:SetShown(panel.selItem == d.id)
+        row.trend:SetText(d.trend or "")
         row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
         local it = planItem(d.id)
         local prefix = ""

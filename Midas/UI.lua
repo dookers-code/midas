@@ -323,6 +323,8 @@ function UI.Menu(anchor, entries, onPick)
   m:Show()
 end
 
+function UI.HideMenu() if UI._menu then UI._menu:Hide() end end
+
 -- Modal text prompt. opts: title, hint, multiline, text, accept (button label). onAccept(text) is called on OK.
 function UI.Prompt(opts, onAccept)
   local p = UI._prompt
