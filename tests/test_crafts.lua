@@ -128,5 +128,219 @@ check("/midas craft summarises each profession", lines[1] == "Goldie, Alchemy (6
 MidasDB.recipes = nil
 check("/midas craft with nothing recorded says what to do", R.Lines()[1]:find("open a profession window", 1, true) ~= nil)
 
+-- Profit --------------------------------------------------------------------------------------------------
+ns.Money = function(c) return ("%dc"):format(math.floor(c + 0.5)) end
+ns.MarketValue = function(h)          -- the real one is tested in test_prices.lua; an average is enough here
+  if not h or #h == 0 then return nil end
+  local s = 0; for _, v in ipairs(h) do s = s + v end; return s / #h
+end
+local db = {
+  [2447] = { m = 40, h = { 50 }, q = 900, t = clock },     -- Peacebloom: market 50c
+  [765]  = { m = 30, h = {}, q = 500, t = clock },         -- Silverleaf: no history, so its lowest (30c) counts
+  [3371] = { m = 20, h = { 20 }, q = 100, t = clock },     -- Empty Vial
+  [118]  = { m = 200, h = { 200 }, q = 40, t = clock - 7200 },  -- Minor Healing Potion: 2s
+  [1000] = { m = 50, h = { 50 }, q = 5, t = clock },       -- a cheap product
+}
+local potion = { n = "Minor Healing Potion", out = 118, qmin = 1, qmax = 1, learned = true,
+  r = { { id = 2447, q = 1 }, { id = 765, q = 2 }, { id = 3371, q = 1 } } }
+local e = R.Evaluate(potion, db)
+check("cost = sum of reagent values x amounts (50 + 2x30 + 20 = 130)", e.cost == 130)
+check("sale = product value minus the 5% AH cut (200 x 0.95 = 190)", e.sale == 190)
+check("profit and margin", e.profit == 60 and math.abs(e.margin - 60 / 130) < 1e-9)
+check("tooltip parts list each reagent with its price", #e.parts == 3 and e.parts[2].id == 765 and e.parts[2].each == 30)
+check("product's listed count and scan time come along", e.listed == 40 and e.seen == clock - 7200)
+
+local multi = { out = 1000, qmin = 2, qmax = 4, r = { { id = 3371, q = 1 } } }
+check("several made per craft: the average amount counts (3 x 50 x 0.95 = 142.5)", R.Evaluate(multi, db).sale == 142.5)
+
+local unpriced = { out = 118, r = { { id = 2447, q = 1 }, { id = 4242, q = 1 } } }
+e = R.Evaluate(unpriced, db)
+check("a reagent with no price: no profit, and it is named", e.profit == nil and e.missing[1] == 4242 and e.cost == 50)
+e = R.Evaluate({ out = 4243, r = { { id = 2447, q = 1 } } }, db)
+check("a product with no price: no sale, no profit", e.sale == nil and e.profit == nil)
+check("no price database at all: nothing priced", R.Evaluate(potion, nil).profit == nil)
+
+-- rows for one character, filtered and sorted
+MidasDB.recipes = { me = { name = "Goldie", profs = {
+  Alchemy = { list = {
+    [1] = potion,                                                                  -- +60
+    [2] = { n = "Loser", out = 1000, learned = true, r = { { id = 2447, q = 2 } } },  -- 47.5 - 100 = -52.5
+    [3] = { n = "Unknown recipe", out = 118, r = { { id = 2447, q = 1 } } },       -- not learned
+    [4] = { n = "Enchant", learned = true, r = { { id = 2447, q = 1 } } },          -- makes no item
+    [5] = unpriced,                                                                 -- no profit
+  } },
+  Cooking = { list = { [9] = { n = "Snack", out = 1000, learned = true, r = { { id = 3371, q = 1 } } } } },  -- 27.5
+} } }
+unpriced.n, unpriced.learned = "Mystery", true
+local rows = R.Sort(R.Rows("me", db), "profit", true)
+local names = {}
+for i, r in ipairs(rows) do names[i] = r.name end
+check("known recipes only, best profit first, unpriced last",
+  table.concat(names, ",") == "Minor Healing Potion,Snack,Loser,Mystery")
+check("recipes that make no item are left out", not table.concat(names, ","):find("Enchant", 1, true))
+check("rows carry their profession", rows[2].prof == "Cooking")
+rows = R.Rows("me", db, { knownOnly = false, prof = "Alchemy" })
+check("all recipes of one profession when asked", #rows == 4)
+rows = R.Sort(R.Rows("me", db), "profit", false)
+check("ascending still puts unpriced last", rows[1].name == "Loser" and rows[#rows].name == "Mystery")
+rows = R.Sort(R.Rows("me", db), "name", false)
+check("sort by name", rows[1].name == "Loser" and rows[4].name == "Snack")
+check("a character with nothing recorded has no rows", #R.Rows("nobody", db) == 0)
+
+-- Buying and selling guidance --------------------------------------------------------------------------------
+-- potion at usual prices: reagents 130 (50 + 2x30 + 20), product 200 -> at market 190 - 130 = 60
+-- today: Peacebloom's lowest is 40 (usually 50), the others at their usual price -> reagents today 120
+e = R.Evaluate(potion, db)
+check("reagents today use each one's lowest listing (40 + 60 + 20 = 120)", e.costToday == 120 and e.cost == 130)
+check("each part says what it costs today and from where", e.parts[1].today == 40 and e.parts[1].todayFrom == "lowest")
+check("sell at the lowest listing when it's at market; profit today uses today's reagents (190 - 120 = 70)",
+  e.sellAt == 200 and e.now == 70 and e.profit == 60)
+check("break-even floor = today's reagents / (amount x 0.95)", math.abs(e.floor - 120 / 0.95) < 1e-9)
+check("reagent budget = what the sale brings in", e.budget == 190)
+check("nothing unusual: no warnings, no flag", #e.warn == 0 and e.flag == nil)
+
+-- the product's lowest listing is under market: sell there, and profit now is lower than at market
+db[118].m = 160
+e = R.Evaluate(potion, db)
+check("undercut market: sell at the lowest (160), not at market", e.sellAt == 160)
+check("profit today uses the realistic prices (160 x 0.95 - 120 = 32)", math.abs(e.now - 32) < 1e-9 and e.profit == 60)
+check("a lowest 20% under market isn't called dumping", e.flag == nil)
+db[118].m = 200
+
+-- a fresh listing ladder (Shopping's live search) prices today more truly than the single lowest listing:
+-- 2 Silverleaf from listings 25c x1 and 40c x5 = 65c, so 32.5c each, not the 30c "lowest" (and not usual)
+local ladders = { [765] = { t = clock - 600, l = { { p = 25, q = 1 }, { p = 40, q = 5 } } } }
+ns.Shop = { LadderCost = function(l, q)
+  local cost, left = 0, q
+  for _, x in ipairs(l) do local take = math.min(left, x.q); cost = cost + take * x.p; left = left - take end
+  if left > 0 then return nil end
+  return cost
+end }
+e = R.Evaluate(potion, db, clock, ladders)
+check("a fresh ladder prices today by walking up the listings", e.parts[2].today == 32.5 and e.parts[2].todayFrom == "ladder")
+check("and today's reagent total uses it (40 + 65 + 20 = 125)", e.costToday == 125)
+ladders[765].t = clock - 2 * 3600
+e = R.Evaluate(potion, db, clock, ladders)
+check("a ladder older than an hour is ignored", e.parts[2].today == 30 and e.parts[2].todayFrom == "lowest")
+ladders[765] = { t = clock, l = { { p = 25, q = 1 } } }
+e = R.Evaluate(potion, db, clock, ladders)
+check("a ladder too short for the amount needed falls back to the lowest", e.parts[2].todayFrom == "lowest")
+check("Rows passes the listings through", R.Rows("me", db, { listings = { [765] = { t = clock,
+  l = { { p = 1, q = 9 } } } } })[1] ~= nil)
+ns.Shop = nil
+
+-- dumped far below market and below break-even: both warnings, worst first
+db[118].m = 100
+e = R.Evaluate(potion, db)
+check("dumped: a warning about a lowest far under market", (function()
+  for _, w in ipairs(e.warn) do if w.text:find("far under market", 1, true) then return true end end end)())
+check("under break-even: 'selling now loses money' comes first in the detail", e.warn[1].level == "bad"
+  and e.warn[1].text:find("Selling now loses money", 1, true) ~= nil)
+check("the list mark shows the dumping warning, not 'loses money'", e.flag == "warn")
+check("and profit now is negative", e.now < 0)
+db[118].m = 125    -- under the 126.3 break-even (120 / 0.95), but not dumped (over 60% of market)
+e = R.Evaluate(potion, db)
+check("only 'loses money': explained in the detail, no mark in the list", e.warn[1].kind == "loses" and e.flag == nil)
+db[118].m = 200
+
+-- a product listed above market is sold at market, never above
+db[118].m = 300
+check("lowest above market: sell at market", R.Evaluate(potion, db).sellAt == 200)
+db[118].m = 200
+
+-- reagents: expensive right now vs cheap right now (only when the gap is worth 1 silver or more per craft)
+db[2447].m = 70    -- market 50: 40% over, but only 20 copper more
+e = R.Evaluate(potion, db)
+check("a copper-sized swing isn't worth a note", e.parts[1].tag == nil and e.flag == nil)
+db[2447].h, db[2447].m = { 5000 }, 7000    -- market 50s, lowest 70s: 20 silver more
+e = R.Evaluate(potion, db)
+local function hasWarning(text)
+  for _, w in ipairs(e.warn) do if w.text:find(text, 1, true) then return true end end
+  return false
+end
+check("a reagent listed well over market is tagged pricey and warned about",
+  e.parts[1].tag == "pricey" and e.flag == "warn" and hasWarning("costs more than usual"))
+db[2447].m = 3000  -- market 50s, lowest 30s
+e = R.Evaluate(potion, db)
+check("a reagent listed well under market is tagged cheap, a good-news note", e.parts[1].tag == "cheap" and e.flag == "good")
+check("each part keeps its lowest listing for the buy list", e.parts[1].low == 3000 and e.parts[1].each == 5000)
+db[2447].h, db[2447].m = { 50 }, 40
+
+-- old prices
+db[118].t = clock - 3 * 86400
+e = R.Evaluate(potion, db, clock)
+check("prices older than a day: a warning to scan again", e.flag == "warn" and e.warn[1].text:find("scan again", 1, true) ~= nil)
+db[118].t = clock - 7200
+
+-- missing prices are the worst kind of warning
+e = R.Evaluate(unpriced, db)
+check("a reagent without a price: a 'bad' warning naming it", e.flag == "bad" and e.warn[1].text:find("item 4242", 1, true) ~= nil)
+check("no floor or profit now without every reagent's price", e.floor == nil and e.now == nil)
+
+-- a shopping list for the Shopping tab
+e = R.Evaluate(potion, db)
+e.name, e.id = "Minor Healing Potion", 1
+local plan = R.ShoppingPlan(e, 3)
+check("shopping list title and crafts", plan.title == "3x Minor Healing Potion" and plan.crafts == 3)
+check("reagents in recipe order", table.concat(plan.ids, ",") == "2447,765,3371")
+check("need = amount per craft x crafts", plan.items[2447].need == 3 and plan.items[765].need == 6)
+check("pay at most = the reagent's market value", plan.items[2447].max == 50 and plan.items[765].max == 30)
+check("nothing bought yet", plan.items[3371].bought == 0)
+local twice = R.ShoppingPlan({ name = "X", parts = { { id = 1, q = 2, each = 5 }, { id = 1, q = 1, each = 5 } } }, 2)
+check("a reagent in two slots becomes one line", #twice.ids == 1 and twice.items[1].need == 6)
+check("nonsense crafts count means 1", R.ShoppingPlan(e, "abc").crafts == 1 and R.ShoppingPlan(e, 0).crafts == 1)
+local np = R.ShoppingPlan({ name = "Y", parts = { { id = 9, q = 1 } } }, 1)
+check("a reagent without a price has no max", np.items[9].max == nil)
+
+-- break-even per reagent: budget 190 (sold at 200, minus 5%), reagents cost 130 at their usual prices
+--   Peacebloom x1 (usually 50): 190 - (130 - 50) = 110      Silverleaf x2 (usually 30): (190 - (130 - 60)) / 2 = 60
+check("break-even for a reagent needed once", plan.items[2447].limit == 110)
+check("break-even per item for a reagent needed twice", plan.items[765].limit == 60)
+check("break-even doesn't change with the number of crafts", R.ShoppingPlan(e, 1).items[2447].limit == 110)
+local losing = R.ShoppingPlan({ name = "L", parts = { { id = 1, q = 1, each = 100 } }, cost = 100, budget = 40, missing = {} }, 1)
+check("a recipe that loses money even at usual prices: break-even below the usual price", losing.items[1].limit == 40)
+local hopeless = R.ShoppingPlan({ name = "H", parts = { { id = 1, q = 1, each = 100 }, { id = 2, q = 1, each = 100 } },
+  cost = 200, budget = 50, missing = {} }, 1)
+check("break-even never goes below zero", hopeless.items[1].limit == 0)
+check("no sale price: no break-even", np.items[9].limit == nil)
+
+-- vendor prices (Vendor.lua): a merchant's price wins when it's cheaper than the auction house
+MidasDB.vendor = { [3371] = { p = 4, s = 5, t = clock } }    -- Empty Vial: 5 for 20c at a vendor, AH 20c each
+e = R.Evaluate(potion, db)
+check("a reagent cheaper at a vendor is costed at the vendor price", e.parts[3].each == 4 and e.parts[3].source == "vendor")
+check("and the recipe cost drops (50 + 60 + 4 = 114)", e.cost == 114)
+check("a vendor part keeps no AH lowest, so it gets no cheap/pricey tag", e.parts[3].low == nil and e.parts[3].tag == nil)
+plan = R.ShoppingPlan(e, 2)
+check("the shopping list marks it as a vendor buy", plan.items[3371].vendor == 4 and plan.items[3371].need == 2)
+check("AH reagents are not vendor buys", plan.items[2447].vendor == nil)
+MidasDB.vendor = { [3371] = { p = 100, s = 1, t = clock } }  -- dearer at the vendor than on the AH (20c)
+e = R.Evaluate(potion, db)
+check("a vendor dearer than the AH is ignored for the cost", e.parts[3].each == 20 and e.parts[3].source == nil and e.parts[3].vendor == 100)
+MidasDB.vendor = { [4242] = { p = 7, s = 1, t = clock } }    -- no AH price at all, but a vendor sells it
+e = R.Evaluate(unpriced, db)
+check("a reagent only a vendor sells is no longer unpriced", #e.missing == 0 and e.parts[2].each == 7 and e.profit ~= nil)
+MidasDB.vendor = nil
+
+-- the Post tab asks: do I craft this item, and what did one cost to make?
+local savedRecipes = MidasDB.recipes
+MidasDB.recipes = { me = { name = "Goldie", profs = { Alchemy = { list = {
+  [1] = potion,                                                                           -- makes 118, known
+  [2] = { n = "Unknown way", out = 118, r = { { id = 3371, q = 1 } } },                   -- cheaper, not known
+  [3] = { n = "Batch", out = 1000, qmin = 2, qmax = 4, learned = true, r = { { id = 3371, q = 3 } } },
+} } } } }
+local fp = R.ForProduct("me", 118, db, nil, clock)
+check("finds the recipe that makes the item, preferring a known one", fp and fp.name == "Minor Healing Potion")
+check("cost per item today and usually", fp.eachToday == 120 and fp.eachUsual == 130)
+check("break-even per item comes along", math.abs(fp.floor - 120 / 0.95) < 1e-9)
+local batch = R.ForProduct("me", 1000, db, nil, clock)
+check("several made per craft: cost per item divides by the average made (3 x 20 / 3 = 20)", batch.eachToday == 20)
+check("an item this character doesn't craft: nil", R.ForProduct("me", 2447, db) == nil)
+check("another character: nil", R.ForProduct("nobody", 118, db) == nil)
+MidasDB.recipes = savedRecipes
+
+-- sorting by profit now
+rows = R.Sort(R.Rows("me", db), "now", true)
+check("sort by profit now", rows[1].name == "Minor Healing Potion" and rows[#rows].name == "Mystery")
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

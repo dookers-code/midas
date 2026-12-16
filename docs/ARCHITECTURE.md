@@ -23,16 +23,17 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Probe.lua` | `/midas probe` (which API functions/enums exist, deposits per duration), `/midas ahframe` (AH frame dump) |
 | `Prices.lua` | Per-AH price database: `UpdatePrices`, `MarketValue`, `Trend`, `LookupItem`, listings store, money/age/number formatting, one-time key migration |
 | `Scanner.lua` | AH identity/context, **full scan** (`ReplicateItems`), **quick scan** (browse), scan snapshots, progress hooks |
-| `LiveSearch.lua` | Runner that searches a list of items live, one throttled query each (modes `fast` browse / `full` per-item listings) |
+| `LiveSearch.lua` | Runner that searches a list of items live, one throttled query each (modes `fast` browse / `full` per-item listings); `opts.retry` retries failed items once, `onDone` gets `failedIds`, reasons go to `MidasDB.liveLog` |
 | `Shop.lua` | Purchase state machine (quote → confirm → buy), price guard, game-error capture |
 | `Post.lua` | Posting helpers (money parsing, suggested price, warnings, duration detection, item kind, sellable check) and the post state machine |
 | `Tooltip.lua` | Item tooltip lines (AH price, lowest, trend, Shift total) and the Shift refresh |
 | `Search.lua` | Item classification (class/subclass) and the query language |
 | `Groups.lua` | Groups (items + saved searches), bag scanning, pasted-name parsing |
 | `Chars.lua` | Character snapshots (`MidasDB.chars`): bags, bank, mail, auctions, gold history, professions; `/midas chars` |
+| `Vendor.lua` | Vendor prices: reads an open merchant into `MidasDB.vendor` (per-item gold prices), raw samples into `probe.merchant` |
 | `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
-| `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Settings.lua` | One tab each |
+| `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Craft.lua` `UI_Settings.lua` | One tab each (tab width shrinks to fit when there are more than 7: `UI.TabStep`) |
 | `UI_AHTab.lua` | The "Midas" button on the auction house frame; docks the main window over the AH |
 
 ## Saved data (`MidasDB`)
@@ -48,6 +49,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `charLog` | array of strings (capped) | Snapshot steps that failed |
 | `recipes[playerGUID]` | `{ name, profs = { [professionName] = { t, id, skill, max, n, list = { [recipeID] = { n, out, qmin, qmax, learned, r = {{id,q}…}, skipped } } } } }` | Written each time a profession window is open (after its events stop for 1 s). `out` is nil for recipes that make no item; `r` holds only basic reagents; `skipped` counts optional/finishing slots. Linked/guild professions and empty lists are never saved |
 | `craftLog` | array of strings (capped) | What each recording did, or why it didn't |
+| `vendor[itemID]` | `{ p, s, t, lim }` | Merchant price per item in copper (`p` = price / `s` items per purchase), when seen, limited stock. Cheapest kept; a price over 30 days old is replaced |
+| `liveLog` | array of strings (capped) | Live-search items that got no answer, and why |
 | `probe.craft[professionName]` | `{ t, base, recipes, samples = {{id, info, schematic}…} }` | Raw `GetBaseProfessionInfo` and, for 3 recipes with reagents, raw `GetRecipeInfo` / `GetRecipeSchematic` (6 levels deep) |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |
@@ -143,6 +146,12 @@ Resolve a group/filter → live search every item → show all listings sorted b
 `StartCommoditiesPurchase` (quote) → the user sees the exact total → `ConfirmCommoditiesPurchase`. States:
 `idle → quoting → confirm → buying → done | failed`. The **price guard** compares the quote with what the listings
 we saw would cost (`Shop.LadderCost`) and requires Shift on Confirm if it is more than the setting % above.
+
+**Shopping list from the Craft tab:** `ns.ShopForPlan(plan)` takes a list from `Crafts.R.ShoppingPlan(evaluated recipe,
+crafts)` = `{ title, crafts, ids, items = { [id] = { need, max, limit, bought } } }` (`max` = usual price, `limit` = break-even). While `panel.plan` is set and no group or
+filter is chosen, `resolveIds` returns its reagents. It only colours prices against `max`, pre-fills the quantity box
+with what's still needed, prices that quantity with `LadderCost`, and adds a note at Confirm when the quote is over
+`max`; a `done` purchase adds to `bought` once (`st.countedForPlan`). The Buy/Confirm click handlers are untouched.
 
 ### Posting (`UI_Post.lua`, `Post.lua`)
 Select a bag item → `Post.Kind` asks the game (by item location) whether it is a *commodity* or a single *item* →

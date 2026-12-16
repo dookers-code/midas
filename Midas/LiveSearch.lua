@@ -74,15 +74,43 @@ local function advance(tok, delay)
   C_Timer.After(delay or 0.15, function() nextItem(tok) end)
 end
 
+-- Small capped log of items that didn't get an answer, so a "no listings" in Shopping can be explained from
+-- the saved data (MidasDB.liveLog).
+function L.Log(msg)
+  MidasDB.liveLog = MidasDB.liveLog or {}
+  table.insert(MidasDB.liveLog, date("%m-%d %H:%M:%S ") .. msg)
+  while #MidasDB.liveLog > 40 do table.remove(MidasDB.liveLog, 1) end
+end
+
+-- One item got no usable answer: count it, remember it (for the retry and for the caller), and log why.
+local function markFailed(id, why)
+  state.stats.failed = state.stats.failed + 1
+  state.failedIds[#state.failedIds + 1] = id
+  L.Log(("item %s (%s): %s"):format(tostring(id), ns.ItemName(id) or "?", why))
+end
+
 local function fail(tok, w)
   if tok ~= state.token or state.waiting ~= w then return end
-  state.stats.failed = state.stats.failed + 1
+  markFailed(w.id, ("no answer within %ds"):format(TIMEOUT))
   advance(tok)
 end
 
 function nextItem(tok)
   if not state.active or tok ~= state.token then return end
-  if state.idx > state.total then return finishRun(tok) end
+  if state.idx > state.total then
+    -- opts.retry: give every failed item one more try at the end (a busy server often answers the second time)
+    if state.opts.retry and not state.retried and #state.failedIds > 0 then
+      state.retried = true
+      local again = state.failedIds
+      state.failedIds = {}
+      state.stats.failed = state.stats.failed - #again
+      for _, id in ipairs(again) do state.queue[#state.queue + 1] = id end
+      state.total = #state.queue
+      L.Log(("retrying %d item(s)"):format(#again))
+      return C_Timer.After(1, function() nextItem(tok) end)
+    end
+    return finishRun(tok)
+  end
   if not ns.IsAHOpen() then return L.Cancel("the auction house closed") end
 
   local id = state.queue[state.idx]
@@ -90,7 +118,7 @@ function nextItem(tok)
     state.throttleSince = state.throttleSince or GetTime()
     if GetTime() - state.throttleSince > THROTTLE_WAIT then
       state.throttleSince = nil
-      state.stats.failed = state.stats.failed + 1
+      markFailed(id, ("the server's search throttle stayed busy for %ds"):format(THROTTLE_WAIT))
       return advance(tok, 0)
     end
     return C_Timer.After(0.3, function() nextItem(tok) end)
@@ -142,6 +170,7 @@ function finishRun(tok)
   end
   if ns.OnPricesChanged then ns.OnPricesChanged() end
   if ns.OnGroupsChanged then ns.OnGroupsChanged() end
+  s.failedIds = state.failedIds   -- the items that still failed, for the caller to show
   if state.opts and state.opts.onDone then state.opts.onDone(s, false) end
 end
 
@@ -171,11 +200,13 @@ function L.Start(ids, mode, opts)
   state.active = true
   state.opts = opts or {}
   state.mode = (mode == "full") and "full" or "fast"
-  state.queue = ids
+  state.queue = {}   -- a copy: a retry appends to it, and the caller's list must not change
+  for i, id in ipairs(ids) do state.queue[i] = id end
   state.idx, state.total = 1, #ids
   state.ahKey = ns.RealmKey()
   state.results = {}
   state.stats = { updated = 0, soldOut = 0, skipped = 0, failed = 0 }
+  state.failedIds, state.retried = {}, false
   state.startedAt = GetTime()
   state.waiting, state.throttleSince = nil, nil
   nextItem(state.token)
@@ -196,7 +227,7 @@ local function evaluateBrowse(tok, w)
     if age > 1.0 then
       -- A browse-by-name query that finds nothing is NOT proof the item is sold out (the name match can
       -- miss), so count it as a failed lookup and leave the stored price data alone.
-      state.stats.failed = state.stats.failed + 1
+      markFailed(w.id, "the browse-by-name search found nothing")
       advance(tok)
     else                  -- too early to trust an empty list (it could be the previous query's); look again shortly
       w.evalScheduled = true

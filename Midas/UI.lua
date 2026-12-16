@@ -296,6 +296,29 @@ function UI.Select(key)
   if p.onShow then p.onShow(p.frame) end
 end
 
+-- Tabs share the window's width: 100 px each while they fit, narrower once there are too many for one row
+-- (8 tabs need 812 px; the window is 780 wide, and the auction house frame it docks into isn't wider).
+function UI.TabStep(width, count)
+  if count < 1 then return 100 end
+  return math.min(100, math.floor((width - 24) / count))
+end
+
+local function placeTabs(tabY)
+  local w = frame:GetWidth()
+  if not w or w <= 0 then w = WIDTH end
+  local step = UI.TabStep(w, #UI.order)
+  local x = 12
+  for _, key in ipairs(UI.order) do
+    local p = UI.panels[key]
+    if p.tab then
+      p.tab:SetWidth(step - 4)
+      p.tab:ClearAllPoints()
+      p.tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, tabY)
+      x = x + step
+    end
+  end
+end
+
 local function build()
   frame = UI.Box(UIParent, "MidasFrame", 0.04, 0.04, 0.06, 0.97)
   frame:SetSize(WIDTH, HEIGHT)
@@ -333,13 +356,11 @@ local function build()
   content:SetPoint("BOTTOMRIGHT", -10, 10)
   frame.content = content
 
-  local x = 12
   for _, key in ipairs(UI.order) do
     local p = UI.panels[key]
     p.tab = UI.Button(frame, p.label, 96, 24, function() UI.Select(key) end)
-    p.tab:SetPoint("TOPLEFT", x, -38)
-    x = x + 100
   end
+  placeTabs(-38)
 
   -- one-second ticker for panels that show ages / countdowns
   local acc = 0
@@ -357,16 +378,7 @@ end
 
 -- Layout differs when docked into another frame (no title strip, tabs and content sit higher).
 local function layout(docked)
-  local tabY = docked and -6 or -38
-  local x = 12
-  for _, key in ipairs(UI.order) do
-    local p = UI.panels[key]
-    if p.tab then
-      p.tab:ClearAllPoints()
-      p.tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, tabY)
-      x = x + 100
-    end
-  end
+  placeTabs(docked and -6 or -38)
   frame.content:ClearAllPoints()
   frame.content:SetPoint("TOPLEFT", 10, docked and -36 or -68)
   frame.content:SetPoint("BOTTOMRIGHT", -10, 10)

@@ -22,6 +22,49 @@ end
 
 local function setStatus(text) if panel.status then panel.status:SetText(text or "") end end
 
+-- Shopping list from the Craft tab (panel.plan, see Crafts.R.ShoppingPlan): the reagents of N crafts, how
+-- many of each are needed, and the most to pay for one. Picking a group or typing a filter leaves it.
+local function planItem(id) return panel.plan and id and panel.plan.items[id] end
+local function stillNeeded(it) return math.max(0, it.need - (it.bought or 0)) end
+
+-- Selecting a reagent from the list fills the quantity box with how many are still needed.
+local function prefillQty(id)
+  local it = planItem(id)
+  if it and panel.qtyBox and stillNeeded(it) > 0 then panel.qtyBox:SetText(tostring(stillNeeded(it))) end
+end
+
+-- How a price compares with the list: "good" (at or under the usual price, and still profitable),
+-- "pricey" (over the usual price but the craft still makes money), "loses" (over break-even), or nil.
+local function judge(price, it)
+  if not it or not (it.max or it.limit) then return nil end
+  local ok = it.max or it.limit
+  if it.limit then ok = math.min(ok, it.limit) end
+  if price <= ok + 0.5 then return "good" end
+  if it.limit and price <= it.limit + 0.5 then return "pricey" end
+  return "loses"
+end
+local JUDGE_COLOR = { good = "|cff55ff55", pricey = "|cffffd100", loses = "|cffff5544" }
+
+-- One line of advice for paying `each` per item, or "" when it's a good price.
+local function priceAdvice(each, it)
+  local j = judge(each, it)
+  if j == "pricey" then
+    return ("\n|cffffd100Pricier than usual (usually %s), but the craft still makes money up to %s each.|r"):format(
+      ns.Money(it.max), ns.Money(it.limit))
+  elseif j == "loses" then
+    return ("\n|cffff5544Over %s each the craft loses money at today's sale price: buy fewer, or wait.|r"):format(
+      ns.Money(it.limit or it.max))
+  end
+  return ""
+end
+
+-- A price coloured by judge(): green good, yellow pricier than usual but still worth it, red loses money.
+local function vsMax(price, it)
+  local j = judge(price, it)
+  if not j then return ns.Money(price) end
+  return JUDGE_COLOR[j] .. ns.Money(price) .. "|r"
+end
+
 -- Listings fetched since the current search started (older persisted ones are not shown as if they were live).
 local function liveListings(id)
   local key = ahKey()
@@ -90,6 +133,10 @@ local function refreshLists(keepOffset)
   panel.ilist:SetData(panel.items, true)
   panel.empty:SetShown(#panel.ids == 0)
   panel.noListings:SetShown(#panel.ids > 0 and #panel.listings == 0 and not ns.Live.IsActive())
+  -- "no listings" is only true if the server answered; a search that got no answer says so instead
+  local noAnswer = panel.selItem and panel.failed and panel.failed[panel.selItem]
+  panel.noListings:SetText(noAnswer and "The server didn't answer for this item (it was busy). Press Search again."
+    or "No listings found for these items.")
 end
 
 local function setSort(k)
@@ -120,17 +167,35 @@ local function refreshBuy()
   local buying = ns.S("enableBuying")
 
   -- header: what is selected
+  local it = planItem(id)
   if id then
     local name = ns.ItemName(id) or ("item:" .. id)
     local l = panel.selListing
     if l then
-      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s"):format(name, ns.Money(l.p), l.q or 1, tostring(l.o or "?")))
+      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?")))
     else
       panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
     end
   else
     panel.sel:SetText("|cff999999Click a listing, or an item on the left.|r")
   end
+
+  -- second line: the shopping list's numbers for this reagent, or what to buy from a vendor instead
+  local planText = ""
+  if it then
+    planText = ("Need %d more   usually %s%s"):format(stillNeeded(it), it.max and ns.Money(it.max) or "?",
+      it.limit and ("   profitable up to " .. ns.Money(it.limit)) or "")
+  elseif panel.plan then
+    local v = {}
+    for _, vid in ipairs(panel.plan.ids) do
+      local vit = panel.plan.items[vid]
+      if vit.vendor then
+        v[#v + 1] = ("%dx %s (%s each)"):format(vit.need, ns.ItemName(vid) or ("item " .. vid), ns.Money(vit.vendor))
+      end
+    end
+    if #v > 0 then planText = "|cff88ccffFrom a vendor:|r " .. table.concat(v, ", ") end
+  end
+  panel.planLine:SetText(planText)
 
   if not buying then
     -- Buying is switched off in Settings: just say where to buy it.
@@ -178,14 +243,37 @@ local function refreshBuy()
     elseif st.notice then
       head = head .. "\n|cffff9900" .. st.notice .. "|r"
     end
+    local pit = planItem(st.id)
+    if pit and st.total and st.qty and st.qty > 0 then
+      head = head .. priceAdvice(st.total / st.qty, pit)   -- the quote, judged against this recipe's prices
+    end
     panel.buyText:SetText(head)
     panel.confirmBtn:SetText(st.warn and "Confirm (hold Shift)" or "Confirm purchase")
   elseif step == "buying" then
     panel.buyText:SetText("Buying..." .. (st.notice and ("\n|cffff9900" .. st.notice .. "|r") or ""))
   elseif step == "done" then
-    panel.buyText:SetText("|cff55ff55" .. (st.message or "Done.") .. "|r")
+    -- count it against the shopping list, once per purchase (Shop replaces its state table contents each step)
+    local pit = planItem(st.id)
+    if pit and not st.countedForPlan then
+      st.countedForPlan = true
+      pit.bought = (pit.bought or 0) + (st.qty or 1)
+      refreshLists(true)
+    end
+    panel.buyText:SetText("|cff55ff55" .. (st.message or "Done.") .. "|r" ..
+      (pit and ("  |cffaaaaaa%d more needed.|r"):format(stillNeeded(pit)) or ""))
   elseif step == "failed" then
     panel.buyText:SetText("|cffff5555" .. (st.message or "Purchase failed.") .. "|r")
+  elseif it and isCommodity and ls then
+    -- what the quantity in the box costs right now, against the list's max
+    local qty = tonumber(panel.qtyBox:GetText())
+    local cost = qty and qty >= 1 and ns.Shop.LadderCost(ls.l, math.floor(qty))
+    if cost then
+      local each = cost / math.floor(qty)
+      panel.buyText:SetText(("%d now costs %s (%s each)%s"):format(math.floor(qty), ns.Money(cost), vsMax(each, it),
+        priceAdvice(each, it)))
+    else
+      panel.buyText:SetText("")
+    end
   else
     panel.buyText:SetText("")
   end
@@ -196,6 +284,7 @@ end
 ---------------------------------------------------------------------------
 local function sourceLabel()
   if panel.source then return "Group: " .. panel.source.name end
+  if panel.plan then return "Recipe: " .. panel.plan.title end
   return "Any item (use filter)"
 end
 
@@ -203,6 +292,13 @@ local function resolveIds()
   local key = ahKey()
   local rows = Q.Rows(key, ns.ItemName)
   local text = (panel.filterBox:GetText() or ""):match("^%s*(.-)%s*$")
+  if panel.plan and not panel.source and text == "" then
+    local ids = {}   -- reagents a vendor sells cheaper aren't searched on the auction house
+    for _, id in ipairs(panel.plan.ids) do
+      if not panel.plan.items[id].vendor then ids[#ids + 1] = id end
+    end
+    return ids
+  end
   local now = time()
   local q = Q.Parse(text)
   if q.group then   -- g:name works in the filter too
@@ -245,10 +341,17 @@ local function doSearch()
   panel.startedAt = time()
   ns.Shop.Reset()
   refreshLists()
-  ns.Live.Start(ids, "full", { quiet = true, onDone = function(stats, cancelled)
+  panel.failed = {}
+  ns.Live.Start(ids, "full", { quiet = true, retry = true, onDone = function(stats, cancelled)
+    local names = {}
+    for _, id in ipairs(stats.failedIds or {}) do
+      panel.failed[id] = true
+      names[#names + 1] = ns.ItemName(id) or ("item " .. id)
+    end
     setStatus(cancelled and "Search cancelled." or
       ("Done: %d items with listings, %d sold out%s."):format(stats.updated, stats.soldOut,
-        stats.failed > 0 and (", " .. stats.failed .. " failed (try Search again)") or ""))
+        #names > 0 and ("; |cffff7744no answer for %s (the server was busy): press Search again|r"):format(
+          table.concat(names, ", ")) or ""))
     refreshLists(true)
     updateControls()
   end })
@@ -275,6 +378,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     for _, g in ipairs(G.All()) do entries[#entries + 1] = { text = ("Group: %s (%d)"):format(g.name, #g.entries), value = g } end
     UI.Menu(self, entries, function(v)
       panel.source = (v ~= "any") and v or nil
+      panel.plan = nil   -- choosing a source leaves the Craft tab's shopping list
       updateControls()
     end)
   end)
@@ -331,6 +435,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
         if not d then return end
         panel.selItem = (not d.all) and d.id or nil
         panel.selListing = nil
+        prefillQty(panel.selItem)
         refreshLists(false)
         refreshBuy()
       end)
@@ -345,9 +450,16 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       else
         row.bg:SetShown(panel.selItem == d.id)
         row.icon:SetTexture(C_Item.GetItemIconByID and C_Item.GetItemIconByID(d.id) or 134400)
-        row.name:SetText((d.searched and d.count == 0 and "|cff777777" or "") .. (d.name or ("item:" .. d.id)))
-        if d.count > 0 then row.info:SetText(ns.Money(d.lowest))
+        local it = planItem(d.id)
+        local prefix = ""
+        if it then
+          local left = stillNeeded(it)
+          prefix = left > 0 and ("|cffffd100%dx|r "):format(left) or "|cff55ff55done|r "
+        end
+        row.name:SetText((d.searched and d.count == 0 and "|cff777777" or "") .. prefix .. (d.name or ("item:" .. d.id)))
+        if d.count > 0 then row.info:SetText(vsMax(d.lowest, it))
         elseif d.searched then row.info:SetText("|cff777777sold out|r")
+        elseif panel.failed and panel.failed[d.id] then row.info:SetText("|cffff7744no answer|r")
         else row.info:SetText("|cff777777-|r") end
       end
     end,
@@ -368,7 +480,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   end
   local larea = CreateFrame("Frame", nil, f)
   larea:SetPoint("TOPLEFT", 248, -92)
-  larea:SetPoint("BOTTOMRIGHT", -6, 104)
+  larea:SetPoint("BOTTOMRIGHT", -6, 150)   -- room below for the buy area (fixed rows, see below)
   panel.llist = UI.List(larea, {
     rowHeight = 20, rows = 26,
     build = function(row)
@@ -384,6 +496,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row:SetScript("OnClick", function(self)
         if self.listing then
           panel.selListing = self.listing
+          prefillQty(self.listing.id)
           panel.llist:Refresh()
           refreshBuy()
         end
@@ -401,7 +514,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row.listing = d
       row.bg:SetShown(panel.selListing == d)
       row.name:SetText(d.name or ("item:" .. d.id))
-      row.price:SetText(ns.Money(d.p))
+      row.price:SetText(vsMax(d.p, planItem(d.id)))
       row.qty:SetText(tostring(d.q))
       if d.mv > 0 then
         local p = d.p / d.mv
@@ -423,14 +536,20 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
 
   -- buy bar (bottom right)
   panel.sel = UI.Text(f, "", "GameFontHighlight")
-  panel.sel:SetPoint("BOTTOMLEFT", 252, 80)
+  panel.sel:SetPoint("BOTTOMLEFT", 252, 130)
   panel.sel:SetWidth(480)
+  panel.sel:SetWordWrap(false)   -- one line each: wrapped text with coin icons ran into the rows below
+  panel.planLine = UI.Text(f, "", "GameFontHighlightSmall")   -- shopping list: need, usual price, break-even
+  panel.planLine:SetPoint("BOTTOMLEFT", 252, 112)
+  panel.planLine:SetWidth(480)
+  panel.planLine:SetWordWrap(false)
   panel.qtyLabel = UI.Text(f, "Quantity:", "GameFontNormal")
-  panel.qtyLabel:SetPoint("BOTTOMLEFT", 252, 54)
+  panel.qtyLabel:SetPoint("BOTTOMLEFT", 252, 86)
   panel.qtyBox = UI.EditBox(f, 56, 20)
   panel.qtyBox:SetPoint("LEFT", panel.qtyLabel, "RIGHT", 10, 0)
   panel.qtyBox:SetNumeric(true)
   panel.qtyBox:SetText("1")
+  panel.qtyBox:SetScript("OnTextChanged", function() refreshBuy() end)   -- keeps "N now costs ..." current
   panel.buyBtn = UI.Button(f, "Buy", 150, 24, function()
     if not ns.S("enableBuying") then return end
     local id = selectedItemId()
@@ -449,11 +568,12 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     end
     if not ok then setStatus(err) end
   end)
-  panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 50)
-  panel.buyText = UI.Text(f, "", "GameFontHighlight")
-  panel.buyText:SetPoint("BOTTOMLEFT", 252, 30)
-  panel.buyText:SetWidth(480)
-  panel.buyText:SetJustifyV("BOTTOM")
+  panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 82)
+  panel.buyText = UI.Text(f, "", "GameFontHighlightSmall")
+  -- grows DOWN from under the quantity row to just above the Confirm buttons (it used to grow up over them)
+  panel.buyText:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 252, 76)
+  panel.buyText:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 30)
+  panel.buyText:SetJustifyV("TOP")
   panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function()
     if ns.S("enableBuying") then ns.Shop.Confirm(IsShiftKeyDown()) end
   end)   -- straight from the click
@@ -488,6 +608,29 @@ end, function()
   updateControls()
   refreshLists()
 end, function() updateControls() end)
+
+-- Open this tab with a shopping list from the Craft tab (Crafts.R.ShoppingPlan) and, if the auction house is
+-- open, search its reagents straight away. Buying still goes through the usual Buy -> Confirm clicks.
+function ns.ShopForPlan(plan)
+  if not plan or #plan.ids == 0 then return end
+  panel.plan, panel.source = plan, nil
+  UI.Select("shopping")
+  if not panel.filterBox then return end
+  panel.filterBox:SetText("")
+  if #resolveIds() == 0 then   -- every reagent is cheapest at a vendor
+    panel.ids, panel.selItem, panel.selListing = {}, nil, nil
+    refreshLists()
+    setStatus(("Everything for %s is cheapest at a vendor: see below."):format(plan.title))
+  elseif ns.IsAHOpen() and not ns.Live.IsActive() then
+    doSearch()
+    setStatus(("Shopping for %s: green prices are at or under your max."):format(plan.title))
+  else
+    panel.ids, panel.selItem, panel.selListing = resolveIds(), nil, nil
+    refreshLists()
+    setStatus(("Shopping list for %s ready: open the auction house and press Search."):format(plan.title))
+  end
+  updateControls()
+end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("AUCTION_HOUSE_SHOW")

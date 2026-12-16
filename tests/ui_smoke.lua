@@ -445,6 +445,212 @@ for _, st in ipairs(pp.view) do if st.id == 10 then peaceStack = st end end
   check("the reason stays put afterwards", pp.status:GetText():find("That item can't be auctioned.", 1, true) ~= nil)
 end
 
+-- Craft tab: recipes recorded for this character, priced from the active AH (items 10, 11, 20 above)
+MidasDB.recipes = { ["Player-6933-0ABC"] = { name = "Goldie", profs = {
+  Alchemy = { list = {
+    [1] = { n = "Flask", out = 20, qmin = 1, qmax = 1, learned = true, r = { { id = 10, q = 5 }, { id = 11, q = 2 } } },
+    [2] = { n = "Bad Idea", out = 10, qmin = 1, qmax = 1, learned = true, r = { { id = 11, q = 1 } } },
+    [3] = { n = "Mystery", out = 10, learned = true, r = { { id = 999, q = 1 } } },
+    [4] = { n = "Not Known", out = 20, r = { { id = 10, q = 1 } } },
+  } },
+  Cooking = { list = { [9] = { n = "Snack", out = 11, learned = true, r = { { id = 10, q = 1 } } } } },
+} } }
+local cp = ns.CraftPanel
+try("craft tab open", ns.UI.Select, "craft")
+check("craft panel built", cp and cp.list and cp.summary)
+if cp and cp.list then
+  local order = {}
+  for i, d in ipairs(cp.data) do order[i] = d.name end
+  check("known recipes, best profit today first, unpriced last", table.concat(order, ",") == "Flask,Snack,Bad Idea,Mystery")
+  check("summary counts recipes and today's profitable ones", cp.summary:GetText():find("4 recipes", 1, true) ~= nil
+    and cp.summary:GetText():find("2 profitable today", 1, true) ~= nil)
+  local row = cp.list.rows[1]
+  check("first row shows its name and a green profit today", row.cells[1]:GetText() == "Flask" and row.cells[2]:GetText():find("|cff55ff55", 1, true))
+  check("the first recipe is selected and shown on the right", cp.selected == 1 and cp.detail.title:GetText() == "Flask")
+  local function detailText()
+    local t = {}
+    for _, r in ipairs(cp.detail.rows) do t[#t + 1] = (r.l:GetText() or "") .. " | " .. (r.r:GetText() or "") end
+    return table.concat(t, "\n")
+  end
+  check("detail lists what to buy", detailText():find("5x", 1, true) and detailText():find("2x", 1, true))
+  check("detail says what to sell at and the lowest to go", detailText():find("Sell at", 1, true) and detailText():find("Don't go below", 1, true))
+  try("hover a recipe (product tooltip)", row._scripts.OnEnter, row)
+  try("click the losing recipe", cp.list.rows[3]._scripts.OnClick, cp.list.rows[3])
+  check("clicking selects it", cp.selected == 2 and cp.detail.title:GetText() == "Bad Idea")
+  check("a recipe that loses money today says so", cp.detail.warn:GetText():find("Selling now loses money", 1, true) ~= nil)
+  try("click the unpriced recipe", cp.list.rows[4]._scripts.OnClick, cp.list.rows[4])
+  check("an unpriced reagent is named in the warnings", cp.detail.warn:GetText():find("No price for", 1, true) ~= nil)
+  check("and its row has a red warning mark", cp.list.rows[4].cells[4]:GetText():find("|cffff4444!", 1, true) ~= nil)
+  try("open the profession menu", cp.profBtn._scripts.OnClick, cp.profBtn)
+  cp.prof = "Cooking"; try("refresh after picking Cooking", ns.UI.Select, "craft")
+  check("profession filter", #cp.data == 1 and cp.data[1].name == "Snack")
+  cp.prof = nil
+  local nameHead = cp.heads[1]
+  check("headers are sortable", nameHead and nameHead.key == "name")
+  try("a profession window recorded something: the open tab refreshes", ns.OnCraftsChanged)
+end
+-- Craft -> Shopping: "Shop for reagents" for 2 Flasks (5 Peacebloom + 2 item 11 each), then buy from the list
+if cp and cp.list then
+  ns.SetS("enableBuying", true); quoteMult = 1; quoteUnavailable = false
+  ns.Shop.Reset()
+  cp.prof = nil
+  try("craft tab again", ns.UI.Select, "craft")
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  cp.detail.crafts:SetText("2")
+  local before = #searches
+  try("click Shop for reagents", cp.detail.shop._scripts.OnClick, cp.detail.shop)
+  check("the Shopping tab opens", ns.UI.current == "shopping")
+  check("with the recipe's shopping list", sp.plan and sp.plan.title == "2x Flask"
+    and sp.plan.items[10].need == 10 and sp.plan.items[11].need == 4)
+  check("the source says which recipe", sp.sourceBtn:GetText():find("Recipe: 2x Flask", 1, true) ~= nil)
+  pump(clock + 30)
+  check("it searched exactly the reagents", #searches == before + 2 and table.concat(sp.ids, ",") == "10,11")
+
+  local function itemRow(id)
+    for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.id == id then return row end end
+  end
+  local r10 = itemRow(10)
+  check("reagent rows say how many are needed", r10 and r10.name:GetText():find("10x", 1, true) ~= nil)
+  check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff55ff55", 1, true) ~= nil)
+  try("click Peacebloom", r10._scripts.OnClick, r10)
+  check("the quantity box is filled with what's needed", sp.qtyBox:GetText() == "10")
+  check("the list line says the need, the usual price and the break-even", sp.planLine:GetText():find("Need 10 more", 1, true) ~= nil
+    and sp.planLine:GetText():find("profitable up to", 1, true) ~= nil)
+  check("the header stays one short line (no list info mixed in)", not sp.sel:GetText():find("Need", 1, true))
+  check("the buy line says what 10 cost now, with no warning at a good price", sp.buyText:GetText():find("10 now costs", 1, true) ~= nil
+    and not sp.buyText:GetText():find("Pricier", 1, true) and not sp.buyText:GetText():find("loses money", 1, true))
+
+  -- item 11 lists at 1500: over a usual price of 1000 but under break-even = yellow, still worth buying
+  local it11 = sp.plan.items[11]
+  local usual, limit = it11.max, it11.limit
+  it11.max = 1000
+  local r11 = itemRow(11)
+  try("click item 11", r11._scripts.OnClick, r11)
+  check("pricier than usual but still profitable: a yellow note, not a stop",
+    sp.buyText:GetText():find("Pricier than usual", 1, true) ~= nil and sp.buyText:GetText():find("|cffffd100", 1, true) ~= nil)
+  -- ...and over break-even = red, the craft would lose money
+  it11.limit = 1200
+  try("click item 11 again", r11._scripts.OnClick, r11)
+  check("over break-even: a red warning that the craft loses money", sp.buyText:GetText():find("loses money", 1, true) ~= nil)
+  it11.max, it11.limit = usual, limit
+
+  -- the Craft tab shows the break-even budget too
+  check("Craft detail shows the break-even budget", (function()
+    for _, r in ipairs(cp.detail.rows) do if (r.l:GetText() or ""):find("Break-even", 1, true) then return true end end
+  end)())
+
+  -- a reagent the server didn't answer for (twice): says "no answer", not "no listings"
+  sp.failed = { [11] = true }
+  sp.selItem = 11
+  local savedL = MidasDB.listings["6933|1|Alliance"][11]
+  MidasDB.listings["6933|1|Alliance"][11] = nil
+  try("refresh with a failed item", r11._scripts.OnClick, r11)
+  check("a failed item's row says no answer", r11.info:GetText():find("no answer", 1, true) ~= nil)
+  check("and the empty list explains it", sp.noListings:GetText():find("didn't answer", 1, true) ~= nil)
+  MidasDB.listings["6933|1|Alliance"][11] = savedL
+  sp.failed, sp.selItem = {}, nil
+
+  -- buy the 10 Peacebloom through the usual Buy -> Confirm; it counts against the list
+  try("click Peacebloom again", r10._scripts.OnClick, r10)
+  local nP = #purchases
+  try("click Buy", sp.buyBtn._scripts.OnClick, sp.buyBtn)
+  check("Buy only asked for a quote for the needed 10", purchases[nP + 1] == "start:10:10")
+  pump(clock + 1)
+  try("click Confirm", sp.confirmBtn._scripts.OnClick, sp.confirmBtn)
+  pump(clock + 1)
+  check("bought exactly 10", purchases[nP + 2] == "confirm:10:10")
+  check("the purchase counts against the list", sp.plan.items[10].bought == 10)
+  check("the message says nothing more is needed", sp.buyText:GetText():find("0 more needed", 1, true) ~= nil)
+  pump(clock + 5)
+  r10 = itemRow(10)
+  check("and the row shows it's done", r10 and r10.name:GetText():find("done", 1, true) ~= nil)
+
+  -- choosing a group leaves the shopping list
+  ns.Groups.Create("Herbs2")
+  try("open the source menu", sp.sourceBtn._scripts.OnClick, sp.sourceBtn)
+  local m = ns.UI._menu
+  if m and m.list then
+    for _, row in ipairs(m.list.rows) do
+      if rawget(row, "value") and type(row.value) == "table" then try("pick a group", row._scripts.OnClick, row); break end
+    end
+  end
+  check("picking a group clears the recipe list", sp.plan == nil and sp.sourceBtn:GetText():find("Group:", 1, true) ~= nil)
+
+  -- a reagent a vendor sells cheaper (Vendor.lua): costed at the vendor, not searched, named under the list
+  MidasDB.vendor = { [11] = { p = 1000, s = 5, t = os.time() } }   -- item 11: AH 1500, vendor 1000 each
+  try("craft tab with a vendor price", ns.UI.Select, "craft")
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  local flask
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then flask = d end end
+  check("Craft costs the reagent at the vendor price", flask and flask.parts[2].source == "vendor" and flask.parts[2].each == 1000)
+  check("and the detail marks it vendor", (function()
+    for _, r in ipairs(cp.detail.rows) do if (r.l:GetText() or ""):find("vendor", 1, true) then return true end end
+  end)())
+  cp.detail.crafts:SetText("2")
+  local before2 = #searches
+  try("Shop for reagents with a vendor item", cp.detail.shop._scripts.OnClick, cp.detail.shop)
+  pump(clock + 30)
+  check("only the AH reagent is searched", #searches == before2 + 1 and table.concat(sp.ids, ",") == "10")
+  sp.selItem, sp.selListing = nil, nil
+  try("refresh shopping", ns.UI.Select, "shopping")
+  check("the vendor reagent is named under the list", sp.planLine:GetText():find("From a vendor", 1, true) ~= nil
+    and sp.planLine:GetText():find("4x", 1, true) ~= nil)
+  MidasDB.vendor = nil
+
+  -- Craft tab recalculates: Refresh button, and by itself when prices change while it's open
+  try("back to Craft", ns.UI.Select, "craft")
+  check("there's a Refresh button", cp.refreshBtn ~= nil)
+  try("select Flask", cp.list.rows[1]._scripts.OnClick, cp.list.rows[1])
+  check("the Buy list prices reagents today and names the usual price when it differs", (function()
+    local head, usual = false, false
+    for _, r in ipairs(cp.detail.rows) do
+      local t = r.l:GetText() or ""
+      if t:find("today, each", 1, true) then head = true end
+      if t:find("usually", 1, true) then usual = true end
+    end
+    return head and usual
+  end)())
+  check("the summary says how fresh the prices are", cp.summary:GetText():find("scanned", 1, true) ~= nil)
+  local db = MidasDB.prices["6933|1|Alliance"]
+  local savedM, savedH = db[20].m, db[20].h
+  db[20].m, db[20].h = 5000, { 5000 }   -- the Flask crashes to 50s
+  try("prices changed (a scan or live search finished)", ns.OnPricesChanged)
+  local now1
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
+  check("the open Craft tab recalculates when prices change", now1 and now1 < 0)
+  db[20].m, db[20].h = savedM, savedH
+  try("click Refresh", cp.refreshBtn._scripts.OnClick, cp.refreshBtn)
+  for _, d in ipairs(cp.data) do if d.name == "Flask" then now1 = d.now end end
+  check("Refresh recalculates", now1 and now1 > 0)
+end
+
+-- Post tab: posting something you craft shows what it cost to make, the break-even, and profit vs that cost.
+-- "Bad Idea" (recorded above) makes item 10 from 1x item 11 (usual 1500): break-even 1500 / 0.95 = 1579 each.
+if pp and pp.postBtn then
+  try("post tab again", ns.UI.Select, "post")
+  local brow
+  for _, row in ipairs(pp.blist.rows) do local d = rawget(row, "stack"); if d and d.id == 10 then brow = row end end
+  if brow then try("select the crafted item", brow._scripts.OnClick, brow) end
+  pump(clock + 30)
+  check("Post shows that you craft it, with the cost and break-even",
+    pp.craftInfo:GetText():find("You craft this", 1, true) ~= nil and pp.craftInfo:GetText():find("break-even", 1, true) ~= nil)
+  pp.qtyBox:SetText("10"); pp.priceBox:SetText("5s")      -- 5s each: under the ~15.8s break-even
+  check("a price under the crafting cost gets a warning", pp.warn:GetText():find("Under what it costs you to craft", 1, true) ~= nil)
+  check("the cost block adds profit vs craft cost (negative here)", pp.calcL:GetText():find("Craft profit", 1, true) ~= nil
+    and pp.calcR:GetText():find("|cffff6666-", 1, true) ~= nil)
+  pp.priceBox:SetText("20s")
+  check("over break-even: no craft warning, and a green profit", not pp.warn:GetText():find("Under what it costs", 1, true)
+    and pp.calcR:GetText():find("|cff55ff55", 1, true) ~= nil)
+  MidasDB.recipes = nil
+  try("select it again", brow._scripts.OnClick, brow)
+  check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not pp.calcL:GetText():find("Craft profit", 1, true))
+end
+
+-- the tab row must fit the 780 px window (8 tabs at 100 px would not)
+local step = ns.UI.TabStep(780, #ns.UI.order)
+check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)
+check("up to 7 tabs keep their full width", ns.UI.TabStep(780, 7) == 100)
+
 if #errors == 0 then
   io.write(("smoke test OK: %d files loaded, %d tabs built\n"):format(#order, #ns.UI.order))
 else
