@@ -33,6 +33,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `Vendor.lua` | Vendor prices: reads an open merchant into `MidasDB.vendor` (per-item gold prices), raw samples into `probe.merchant` |
 | `Queue.lua` | Crafting queue (`MidasDB.queue[guid]`): add/set/clear, `Summary` (reagents added up vs bags, today's cost, sale, profit, a shopping list of what's missing), counts down on `UNIT_SPELLCAST_SUCCEEDED` |
 | `UI_Queue.lua` | The crafting queue window (its own movable frame, not a tab) |
+| `Reposts.lua` | The "to repost" list (`MidasDB.reposts[guid]`): a Cancel from My auctions is remembered once the game confirms it (`AUCTION_CANCELED`, or the auction gone from your list); a post of that item from the Post tab clears it |
 | `Crafts.lua` | Recipe recorder: reads the open profession window (`C_TradeSkillUI`) into `MidasDB.recipes`, raw samples into `probe.craft`; `/midas craft` |
 | `UI.lua` | UI toolkit and the main window (below) |
 | `UI_Scan.lua` `UI_Prices.lua` `UI_Groups.lua` `UI_Shopping.lua` `UI_Post.lua` `UI_Auctions.lua` `UI_Craft.lua` `UI_Settings.lua` | One tab each (tab width shrinks to fit when there are more than 7: `UI.TabStep`) |
@@ -55,6 +56,7 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | `liveLog` | array of strings (capped) | Live-search items that got no answer, and why |
 | `queue[playerGUID]` | `{ { id = recipeID, prof, n }, ... }` | The crafting queue, in order; `n` crafts left |
 | `queueLog` | array of strings (capped) | Crafts that counted down the queue |
+| `reposts[playerGUID]` | `{ { id, qty, price, t }, ... }` | Cancelled auctions waiting to be reposted: item, quantity, the advised price at cancel time (nil if there was none), when. Same item adds up; dropped after a week |
 | `probe.craft[professionName]` | `{ t, base, recipes, samples = {{id, info, schematic}…} }` | Raw `GetBaseProfessionInfo` and, for 3 recipes with reagents, raw `GetRecipeInfo` / `GetRecipeSchematic` (6 levels deep) |
 | `settings` | table | Only values the user changed (plus window position `pos`) |
 | `serverID`, `keyVersion`, `activeAH`, `lastCtx`, `lastFullScan` | | Bookkeeping |
@@ -176,6 +178,7 @@ and build lazily. The main window can **dock** into another frame (`UI.Dock/Undo
 | `test_prices.lua` | Sample timestamps, trimming, trend, legacy records, number formatting |
 | `test_groups.lua` | Group model, saved searches, pasted names, bag stacks |
 | `test_chars.lua` | Character snapshots: container ids, counting, gold history rules, bank/mail/auction events, the owned-auctions request, failures logged |
+| `test_reposts.lua` | The repost list: adding, posting, pruning, confirming cancels (event, gone from the list, failed) |
 | `test_live.lua` | Live search runner: throttling, timeouts, cancel, summaries |
 | `test_shop.lua` | Purchase state machine, price guard, game errors, call ordering |
 | `test_post.lua` | Money parsing, suggestions, warnings, duration detection, item kind, post state machine |

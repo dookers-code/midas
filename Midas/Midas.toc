@@ -13,6 +13,7 @@ Scanner.lua
 LiveSearch.lua
 Shop.lua
 Post.lua
+Reposts.lua
 Tooltip.lua
 Search.lua
 Groups.lua

@@ -5,6 +5,7 @@ local UI = ns.UI
 -- Cancelling needs a real click each time (hardware-event protected), so there is no "cancel all".
 local panel = { data = {} }
 ns.AuctionsPanel = panel   -- for the smoke test
+local refreshReposts
 
 -- Advice per auction (Post.RepostAdvice): what to do first goes at the top.
 local ORDER = { repost = 0, wait = 1, leave = 2, unknown = 3, lowest = 4, sold = 5 }
@@ -53,6 +54,44 @@ local function listOwned()
   return out
 end
 
+-- The "to repost" line: what you cancelled, and whether it is back in your bags yet (cancelled auctions
+-- come back by mail). "Repost next" opens the Post tab on the first one that is in the bags.
+local function bagCounts()
+  local n = {}
+  for _, st in ipairs(ns.Groups.BagStacks()) do n[st.id] = (n[st.id] or 0) + st.count end
+  return n
+end
+
+function refreshReposts()
+  if not panel.repostText then return end
+  local R = ns.Reposts
+  R.Prune()
+  local counts = bagCounts()
+  local list = R.Status(function(id) return counts[id] end)
+  panel.reposts = list
+  if #list == 0 then
+    panel.repostText:SetText("|cff999999Nothing waiting to be reposted. Cancel an auction to reprice it, then repost it from here.|r")
+    panel.repostBtn:SetEnabled(false)
+    return
+  end
+  local parts = {}
+  for _, e in ipairs(list) do
+    parts[#parts + 1] = ("%s x%d %s"):format(ns.ItemName(e.id) or ("item:" .. e.id), e.qty,
+      e.have > 0 and "|cff55ff55(in bags)|r" or "|cff999999(in the mailbox)|r")
+  end
+  panel.repostText:SetText("|cffff7744To repost:|r " .. table.concat(parts, ",  "))
+  panel.repostBtn:SetEnabled(list[1].have > 0 and ns.IsAHOpen())
+end
+
+local function repostNext()
+  local e = panel.reposts and panel.reposts[1]
+  if not (e and e.have > 0) then return end
+  UI.Select("post")
+  if not (ns.PostPanel.SelectItem and ns.PostPanel.SelectItem(e.id)) then
+    ns.Print(("%s isn't in your bags yet: take it from the mailbox first."):format(ns.ItemName(e.id) or "That item"))
+  end
+end
+
 local function refresh()
   if not panel.list then return end
   panel.data = listOwned()
@@ -62,6 +101,7 @@ local function refresh()
   panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffffd100%d waiting out a dump|r,  %d fine as they are,  %d sold"):format(
     #panel.data, n.repost or 0, n.wait or 0, (n.leave or 0) + (n.lowest or 0), n.sold or 0))
   panel.info:SetShown(not ns.IsAHOpen())
+  refreshReposts()
 end
 
 local function query()
@@ -82,17 +122,24 @@ UI.RegisterPanel("auctions", "My auctions", function(f)
   panel.info:SetPoint("TOPRIGHT", -16, -14)
   panel.info:SetTextColor(1, 0.6, 0)
 
+  panel.repostBtn = UI.Button(f, "Repost next", 90, 20, repostNext)
+  panel.repostBtn:SetPoint("TOPLEFT", 10, -38)
+  panel.repostText = UI.Text(f, "", "GameFontHighlightSmall")
+  panel.repostText:SetPoint("LEFT", panel.repostBtn, "RIGHT", 12, 0)
+  panel.repostText:SetWidth(640)
+  panel.repostText:SetWordWrap(false)
+
   local heads = { { "Item", 14 }, { "Qty", 236 }, { "Your price", 284 }, { "Lowest now", 386 }, { "Advice  (hover for why)", 488 } }
   for _, h in ipairs(heads) do
     local fs = UI.Text(f, h[1], "GameFontNormal")
-    fs:SetPoint("TOPLEFT", h[2], -42)
+    fs:SetPoint("TOPLEFT", h[2], -66)
   end
 
   local area = CreateFrame("Frame", nil, f)
-  area:SetPoint("TOPLEFT", 6, -62)
+  area:SetPoint("TOPLEFT", 6, -86)
   area:SetPoint("BOTTOMRIGHT", -6, 6)
   panel.list = UI.List(area, {
-    rowHeight = 22, rows = 26,
+    rowHeight = 22, rows = 25,
     build = function(row)
       row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 8, 0); row.name:SetWidth(218)
       row.name:SetWordWrap(false)
@@ -103,6 +150,11 @@ UI.RegisterPanel("auctions", "My auctions", function(f)
       row.status:SetWordWrap(false)
       row.cancel = UI.Button(row, "Cancel", 60, 18, function()
         if row.auctionID and ns.IsAHOpen() then C_AuctionHouse.CancelAuction(row.auctionID) end   -- protected: first
+        -- after the call: remember it for reposting once the game confirms the cancel
+        local d = row.data
+        if d and row.auctionID then
+          ns.Reposts.Clicked(row.auctionID, { id = d.id, qty = d.qty, price = d.advice and d.advice.price })
+        end
       end)
       row.cancel:SetPoint("RIGHT", -6, 0)
       -- hover: the reasoning behind the advice
@@ -134,11 +186,21 @@ f:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 f:RegisterEvent("AUCTION_CANCELED")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
 f:RegisterEvent("AUCTION_HOUSE_CLOSED")
-f:SetScript("OnEvent", function(_, event)
+pcall(f.RegisterEvent, f, "BAG_UPDATE_DELAYED")   -- an item back from the mailbox can be reposted
+f:SetScript("OnEvent", function(_, event, arg1)
   local p = UI.panels.auctions
   local visible = p and p.frame and p.frame:IsShown()
+  if event == "OWNED_AUCTIONS_UPDATED" and C_AuctionHouse.GetOwnedAuctions then
+    -- a clicked cancel whose auction is gone from your list went through
+    local owned = {}
+    for _, a in ipairs(C_AuctionHouse.GetOwnedAuctions() or {}) do if a.auctionID then owned[a.auctionID] = true end end
+    ns.Reposts.Reconcile(owned)
+  end
   if event == "AUCTION_CANCELED" then
+    if type(arg1) == "number" then ns.Reposts.Confirm(arg1) end
     C_Timer.After(0.5, function() if visible then query() end end)
+  elseif event == "BAG_UPDATE_DELAYED" then
+    if visible then refreshReposts() end
   elseif event == "AUCTION_HOUSE_SHOW" then
     C_Timer.After(0.5, function() if p and p.frame and p.frame:IsShown() then query() end end)
   elseif visible then
