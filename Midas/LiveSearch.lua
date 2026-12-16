@@ -51,6 +51,7 @@ local function progress(text, clear)
   local frac = state.total and state.total > 0 and (state.idx - 1) / state.total or 0
   if clear then ns.Progress(nil, nil, true) else ns.Progress(frac, text) end
   if L.OnProgress then L.OnProgress(frac, text, clear) end
+  if state.opts and state.opts.onProgress then state.opts.onProgress(frac, text, clear) end   -- the caller's own
 end
 
 local function record(id, min, qty, listings, kind)

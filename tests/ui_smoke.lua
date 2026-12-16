@@ -795,6 +795,16 @@ do
   check("the repost is listed first", data[1] and data[1].auctionID == 102)
   local summaryText = apn and apn.summary:GetText() or ""
   check("the summary counts what to do", summaryText:find("1 to repost", 1, true) and summaryText:find("1 sold", 1, true))
+  check("before a check, prices are from the last scan", summaryText:find("from the last scan", 1, true) ~= nil)
+  -- Check prices: a live search of the items still up, each once (item 10 has a sold auction too)
+  pump(clock + 60)   -- let an earlier live search finish: Check prices waits for none
+  local nS = #searches
+  try("click Check prices", apn.checkBtn._scripts.OnClick, apn.checkBtn)
+  check("checking: the button shows progress", (apn.checkBtn:GetText() or ""):find("Check", 1, true) == 1 and ns.Live.IsActive())
+  pump(clock + 60)
+  check("Check prices searched the 2 items up, once each", #searches == nS + 2)
+  check("after the check the summary says so", apn.summary:GetText():find("prices checked just now", 1, true) ~= nil
+    and apn.checkBtn:GetText() == "Check prices")
   local firstRow = apn and apn.list.rows[1]
   check("the first row shows the repost advice", firstRow and firstRow.status:GetText():find("repost", 1, true) ~= nil)
   if firstRow then
