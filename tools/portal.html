@@ -49,6 +49,9 @@ select, .btn { background: var(--surface-2); border: 1px solid var(--line); bord
 main { max-width: 1200px; margin: 0 auto; padding: 20px; }
 .warn { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
         border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+.ok { background: color-mix(in srgb, var(--down) 12%, transparent); border: 1px solid color-mix(in srgb, var(--down) 40%, transparent);
+      border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+ul.plain { list-style: none; padding: 0; margin: 0 0 10px; }
 
 .search { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
 .search input { flex: 1; padding: 10px 14px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; outline: none; }
@@ -801,11 +804,71 @@ async function viewGroups(r, my) {
     g.items.length ? itemTable(g.items) : h("div", { class: "empty" }, "Empty group."))));
 }
 
+// Price sync between accounts (desktop app only): the same as `midas sync`. A dry run as the page opens shows
+// what each account's Midas.lua would gain; writing needs the game closed and a second click to confirm.
+// After a write the files change, the app reloads and this page redraws: `lastSync` keeps the result on screen.
+let lastSync = null;
+function syncSection() {
+  const body = h("div", null, h("span", { class: "muted" }, "Checking your accounts' files…"));
+  const fail = e => body.replaceChildren(h("div", { class: "warn" }, String(e)));
+  const check = () => api("/api/sync_accounts", { write: false }).then(show, fail);
+  function show(run) {
+    const rep = run.report;
+    const gains = rep.files.reduce((n, f) => n + f.names_added + f.vendor_changed + f.keys.reduce((m, k) => m + k.added + k.updated, 0), 0);
+    const parts = [];
+    if (lastSync && Date.now() / 1000 - lastSync.t < 600)
+      parts.push(h("div", { class: "ok", title: lastSync.backups.join("\n") },
+        `Synced ${ago(lastSync.t)}: each account gets the merged prices at its next login. The old files are kept next to each one as Midas.lua.midas-sync.bak.`));
+    if (run.warning) parts.push(h("div", { class: "warn" }, run.warning));
+    parts.push(h("ul", { class: "plain" }, rep.links.map((l, i) => h("li", { class: "sub" },
+      `${l.a} and ${l.b}: ${l.identical} of ${l.compared} items had the same lowest price → `, h("b", null, run.verdicts[i])))));
+    parts.push(h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Account"), h("th", null, "AH"), h("th", null, "Gets prices from"),
+        h("th", { class: "num" }, "Items now"), h("th", { class: "num" }, "After"), h("th", { class: "num" }, "New"), h("th", { class: "num" }, "Updated"))),
+      h("tbody", null, rep.files.flatMap(f => f.keys.map((k, i) => h("tr", null,
+        h("td", { title: f.path }, i ? "" : f.account), h("td", { class: "sub" }, k.key), h("td", { class: "sub" }, k.from.filter(x => x !== k.key).join(", ") || "–"),
+        h("td", { class: "num" }, fmtNum(k.before)), h("td", { class: "num" }, fmtNum(k.after)),
+        h("td", { class: k.added ? "num" : "num muted" }, fmtNum(k.added)), h("td", { class: k.updated ? "num" : "num muted" }, fmtNum(k.updated))))))));
+    parts.push(h("p", { class: "sub" }, rep.files.map(f => `${f.account}: ${f.names_added} item names and ${f.vendor_changed} vendor prices to add`).join(" · ")));
+    const again = h("button", { class: "btn" }, "Check again");
+    again.onclick = () => { body.replaceChildren(h("span", { class: "muted" }, "Checking…")); check(); };
+    if (gains === 0) {
+      parts.push(h("p", null, "Nothing to sync: every account already has the same prices. ", again));
+    } else if (run.game_running) {
+      parts.push(h("div", { class: "warn" }, "Quit the game to sync: it rewrites Midas.lua when you log out, which would undo it. ", again));
+    } else {
+      const go = h("button", { class: "btn" }, "Sync now");
+      const cancel = h("button", { class: "btn", hidden: "" }, "Cancel");
+      go.onclick = () => {
+        if (!go.dataset.armed) {   // first click: ask once more, like Buy and Confirm in the addon
+          go.dataset.armed = "1";
+          go.textContent = `Confirm: write ${rep.files.length} files`;
+          cancel.hidden = false;
+          return;
+        }
+        body.replaceChildren(h("span", { class: "muted" }, "Syncing… (each file is backed up first)"));
+        api("/api/sync_accounts", { write: true }).then(run => {
+          lastSync = { t: Date.now() / 1000, backups: run.report.backups };
+          show(run);
+        }, fail);
+      };
+      cancel.onclick = () => { delete go.dataset.armed; go.textContent = "Sync now"; cancel.hidden = true; };
+      parts.push(h("p", null, go, " ", cancel, " ", again));
+    }
+    body.replaceChildren(...parts);
+  }
+  check();
+  return h("div", { class: "section" }, h("h2", null, "Sync prices between accounts"),
+    h("p", { class: "sub" }, "Each account has its own Midas.lua. A sync gives every account the price history of all of them, for the auction houses they share."),
+    h("div", { class: "card" }, body));
+}
+
 async function viewScans(r, my) {
   const rows = await api("/api/scans");
   if (my !== renderSeq) return null;
   document.title = "Scans · Midas";
   return h("div", null,
+    window.__TAURI__ ? syncSection() : null,
     h("p", { class: "sub", style: "margin-top:0" }, `${S.state.archived} of ${S.state.scans} scans are archived in midas.sqlite.` +
       (S.state.ingest ? " New scans are archived automatically when the portal reads Midas.lua." : " Archiving is off (--no-ingest).")),
     h("div", { class: "card" }, rows.length ? h("table", null,
