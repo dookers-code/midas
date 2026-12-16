@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::chars;
 use crate::data::Data;
+use crate::ledger::{self, Paid};
 use crate::prices::market_value;
 use crate::saved::{CharRecipes, ItemId, Listing, PriceRec, Recipe, VendorPrice};
 
@@ -44,6 +45,9 @@ pub struct Prices<'a> {
     pub listings: Option<&'a HashMap<ItemId, Listing>>,
     pub vendor: &'a HashMap<ItemId, VendorPrice>,
     pub names: &'a HashMap<ItemId, String>,
+    /// What the items this character holds cost it (from the ledger). Owned, not borrowed: it's worked out
+    /// for each character, so there's no data for it to point into.
+    pub paid: HashMap<ItemId, Paid>,
     pub now: i64,
 }
 
@@ -152,6 +156,9 @@ pub struct Part {
     pub vendor: Option<f64>,
     /// `vendor` when the merchant is where to buy it.
     pub source: Option<&'static str>,
+    /// What the ones you hold cost you, on average, and how many held that covers (from the ledger).
+    pub paid: Option<f64>,
+    pub paid_units: Option<u32>,
 }
 
 /// Cost, sale and profit of crafting a recipe once (`R.Evaluate`). All money is copper, as floats: an
@@ -191,6 +198,12 @@ pub struct Eval {
     pub now: Option<f64>,
     /// The list's warning mark: the worst warning except "loses money".
     pub flag: Option<Level>,
+    /// Reagents at what you paid where the ledger knows (for reagents you hold), else at today's price.
+    pub cost_paid: Option<f64>,
+    /// Profit today with that cost: what crafting from your stock really makes.
+    pub now_paid: Option<f64>,
+    /// Whether any reagent used a paid price (otherwise `cost_paid` is just `cost_today`).
+    pub uses_paid: bool,
 }
 
 /// Price one recipe (`R.Evaluate`).
@@ -202,6 +215,7 @@ pub fn evaluate(recipe: &Recipe, p: &Prices) -> Eval {
     // A closure that captures nothing, so it can be called while `e` is borrowed elsewhere.
     let warn = |level, text: String, kind| Warning { level, text, kind };
     let mut cost_today = 0.0;
+    let mut cost_paid = 0.0;
 
     for r in &recipe.reagents {
         let q = f64::from(r.q);
@@ -258,10 +272,17 @@ pub fn evaluate(recipe: &Recipe, p: &Prices) -> Eval {
             part.today = Some(today);
             part.today_from = Some(from);
         }
+        if let Some(paid) = p.paid.get(&r.id) {
+            part.paid = Some(paid.each);
+            part.paid_units = Some(paid.units);
+        }
         match (part.each, part.today) {
             (Some(each), Some(today)) => {
                 e.cost += each * q;
                 cost_today += today * q;
+                // `Option::or`: the paid price if there is one, else today's.
+                cost_paid += part.paid.or(part.today).unwrap_or(today) * q;
+                e.uses_paid |= part.paid.is_some();
             }
             _ => {
                 e.missing.push(r.id);
@@ -303,6 +324,7 @@ pub fn evaluate(recipe: &Recipe, p: &Prices) -> Eval {
         )),
     }
     e.cost_today = e.missing.is_empty().then_some(cost_today);
+    e.cost_paid = e.missing.is_empty().then_some(cost_paid);
     if let Some(ct) = e.cost_today.filter(|_| e.amount > 0.0) {
         e.floor = Some(ct / (e.amount * keep));
     }
@@ -310,6 +332,10 @@ pub fn evaluate(recipe: &Recipe, p: &Prices) -> Eval {
         e.profit = Some(sale - e.cost);
         e.now = match (e.budget, e.cost_today) {
             (Some(b), Some(ct)) => Some(b - ct),
+            _ => None,
+        };
+        e.now_paid = match (e.budget, e.cost_paid) {
+            (Some(b), Some(cp)) => Some(b - cp),
             _ => None,
         };
         if e.cost > 0.0 {
@@ -441,7 +467,7 @@ pub fn rows(
     out
 }
 
-/// Sort rows by `now`, `profit`, `margin`, `cost`, `sale` or `name` (`R.Sort`). Rows without that number
+/// Sort rows by `now`, `profit`, `margin`, `cost`, `sale`, `nowPaid` (profit on your stock) or `name` (`R.Sort`). Rows without that number
 /// go last either way; ties go by name.
 pub fn sort(rows: &mut [RecipeRow], by: &str, desc: bool) {
     if by == "name" {
@@ -460,6 +486,7 @@ pub fn sort(rows: &mut [RecipeRow], by: &str, desc: bool) {
         "margin" => r.eval.margin,
         "cost" => Some(r.eval.cost),
         "sale" => r.eval.sale,
+        "nowPaid" => r.eval.now_paid.filter(|_| r.eval.uses_paid),
         _ => r.eval.now,
     };
     rows.sort_by(|a, b| match (key(a), key(b)) {
@@ -505,6 +532,8 @@ pub struct QueueReagent {
     pub today: Option<f64>,
     pub usual: Option<f64>,
     pub vendor: Option<f64>,
+    /// What the ones you hold cost you (from the ledger).
+    pub paid: Option<f64>,
     /// The lowest break-even of the recipes that use it, so no craft loses money.
     pub limit: Option<f64>,
 }
@@ -522,6 +551,9 @@ pub struct QueueView {
     /// Everything sold at today's price, after the AH cut.
     pub sale: Option<f64>,
     pub profit: Option<f64>,
+    /// Every reagent: the ones you have at what you paid (where known), the rest at today's prices.
+    pub all_cost_paid: Option<f64>,
+    pub profit_paid: Option<f64>,
     /// When the bags were last seen (the "have" column's age).
     pub bags_seen: Option<i64>,
 }
@@ -536,6 +568,7 @@ pub fn queue(
     let mut out = QueueView {
         buy_cost: Some(0.0),
         all_cost: Some(0.0),
+        all_cost_paid: Some(0.0),
         sale: Some(0.0),
         ..QueueView::default()
     };
@@ -563,6 +596,7 @@ pub fn queue(
                     name: p.names.get(&part.id).cloned(),
                     today: part.today,
                     usual: part.each,
+                    paid: part.paid,
                     vendor: if part.source == Some("vendor") {
                         part.each
                     } else {
@@ -609,10 +643,15 @@ pub fn queue(
             Some(today) => {
                 out.all_cost = out.all_cost.map(|c| c + today * f64::from(r.need));
                 out.buy_cost = out.buy_cost.map(|c| c + today * f64::from(r.buy));
+                let used = r.need.min(r.have); // from the bags; the rest is bought today
+                let paid =
+                    r.paid.unwrap_or(today) * f64::from(used) + today * f64::from(r.need - used);
+                out.all_cost_paid = out.all_cost_paid.map(|c| c + paid);
             }
             None => {
                 out.all_cost = None;
                 out.buy_cost = None;
+                out.all_cost_paid = None;
             }
         }
     }
@@ -621,6 +660,9 @@ pub fn queue(
     }
     if let (Some(s), Some(c)) = (out.sale, out.all_cost) {
         out.profit = Some(s - c);
+    }
+    if let (Some(s), Some(c)) = (out.sale, out.all_cost_paid) {
+        out.profit_paid = Some(s - c);
     }
     out
 }
@@ -663,10 +705,21 @@ fn ah_of<'a>(data: &'a Data, guid: &str) -> Option<&'a str> {
         .or(data.db.active_ah.as_deref())
 }
 
-/// Prices for a character, borrowed from `data`.
+/// Prices for a character, borrowed from `data`, with what the items it holds cost it (bags, bank and mail
+/// from its snapshot, matched against its own buys in the ledger).
 pub fn prices_for<'a>(data: &'a Data, guid: &str, now: i64) -> Prices<'a> {
     let ah = ah_of(data, guid);
+    let mut stock: HashMap<ItemId, u32> = HashMap::new();
+    if let Some(rec) = data.db.chars.get(guid) {
+        for place in [&rec.bags, &rec.bank, &rec.mail] {
+            for (&id, &n) in place {
+                *stock.entry(id).or_insert(0) += n;
+            }
+        }
+    }
+    let buys = data.db.ledger.get(guid).map_or(&[][..], |l| l.as_slice());
     Prices {
+        paid: ledger::paid_for_stock(buys, &stock),
         db: ah.and_then(|k| data.db.prices.get(k)),
         listings: ah.and_then(|k| data.db.listings.get(k)),
         vendor: &data.db.vendor,
@@ -841,6 +894,7 @@ mod tests {
         listings: HashMap<ItemId, Listing>,
         vendor: HashMap<ItemId, VendorPrice>,
         names: HashMap<ItemId, String>,
+        paid: HashMap<ItemId, Paid>,
     }
 
     impl World {
@@ -856,6 +910,7 @@ mod tests {
                 listings: Some(&self.listings),
                 vendor: &self.vendor,
                 names: &self.names,
+                paid: self.paid.clone(),
                 now: NOW,
             }
         }
@@ -1265,6 +1320,109 @@ mod tests {
         assert_eq!((v.sale, v.profit), (Some(617.5), Some(177.5)));
         let empty = queue(&[], Some(&char), &w.prices(), &have);
         assert_eq!((empty.sale, empty.profit), (None, None));
+    }
+
+    #[test]
+    fn what_you_paid() {
+        let mut w = World::new();
+        let e = w.eval(&potion());
+        assert_eq!(
+            (e.cost_paid, e.uses_paid),
+            (e.cost_today, false),
+            "no ledger: the same as today"
+        );
+        // You hold Peacebloom you paid 30 each for (today 40, usually 50).
+        w.paid.insert(
+            2447,
+            Paid {
+                each: 30.0,
+                units: 5,
+            },
+        );
+        let e = w.eval(&potion());
+        assert_eq!(
+            (e.parts[0].paid, e.parts[0].paid_units),
+            (Some(30.0), Some(5))
+        );
+        assert_eq!(e.cost_paid, Some(110.0), "30 + 2x30 + 20");
+        assert_eq!(
+            (e.now_paid, e.now),
+            (Some(80.0), Some(70.0)),
+            "190 - 110, and today's stays 190 - 120"
+        );
+        assert!(e.uses_paid);
+        assert_eq!(e.cost_today, Some(120.0), "today's cost doesn't change");
+    }
+
+    #[test]
+    fn queue_with_what_you_paid() {
+        let mut w = World::new();
+        w.paid.insert(
+            2447,
+            Paid {
+                each: 30.0,
+                units: 4,
+            },
+        );
+        let char = CharRecipes {
+            profs: HashMap::from([(
+                "Alchemy".into(),
+                ProfRecipes {
+                    list: HashMap::from([
+                        (1, potion()),
+                        (2, recipe("Loser", Some(1000), &[(2447, 2)])),
+                    ]),
+                    ..ProfRecipes::default()
+                },
+            )]),
+            ..CharRecipes::default()
+        };
+        let q = |id, n| QueueEntry {
+            id,
+            prof: "Alchemy".into(),
+            n,
+        };
+        let have = HashMap::from([(2447, 4), (3371, 10)]);
+        let v = queue(&[q(1, 3), q(2, 1)], Some(&char), &w.prices(), &have);
+        assert_eq!(v.reagents[0].paid, Some(30.0));
+        // Peacebloom: 4 from the bags at 30, 1 bought at 40 = 160 instead of 200; the rest as before (440)
+        assert_eq!(v.all_cost_paid, Some(400.0));
+        assert_eq!((v.profit, v.profit_paid), (Some(177.5), Some(217.5)));
+    }
+
+    #[test]
+    fn a_characters_stock_and_buys_give_the_paid_price() {
+        use crate::saved::{CharRec, LedgerEntry, MidasDb};
+        let buy = |t, qty, total| LedgerEntry {
+            t,
+            kind: "buy".into(),
+            id: Some(2447),
+            qty: Some(qty),
+            total: Some(total),
+            ..LedgerEntry::default()
+        };
+        let mut db = MidasDb::default();
+        // 3 in the bags and 2 in the bank; bought 10 at 20 long ago, then 4 at 35
+        let rec = CharRec {
+            name: "Goldie".into(),
+            bags: HashMap::from([(2447, 3)]),
+            bank: HashMap::from([(2447, 2)]),
+            ..CharRec::default()
+        };
+        db.chars.insert("G1".into(), rec);
+        db.ledger
+            .insert("G1".into(), vec![buy(100, 10, 200), buy(200, 4, 140)]);
+        let data = Data::from_saved(vec![db], NOW);
+        let p = prices_for(&data, "G1", NOW);
+        // the 5 held are the newest 4 (35) and 1 of the older (20): 160 / 5 = 32
+        assert_eq!(
+            p.paid[&2447],
+            Paid {
+                each: 32.0,
+                units: 5
+            }
+        );
+        assert!(prices_for(&data, "nobody", NOW).paid.is_empty());
     }
 
     #[test]
