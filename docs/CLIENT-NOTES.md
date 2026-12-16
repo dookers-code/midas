@@ -62,6 +62,14 @@ Items marked *(verified)* were confirmed in the running game.
   (`C_Item.RequestLoadItemDataByID`, `GET_ITEM_INFO_RECEIVED`), so Midas caches them and trickles requests.
 - `C_Item.GetItemInfo(id)`: index 11 is the vendor sell price, index 8 the max stack (some builds return a table).
 
+## Gold and bags (character snapshots)
+- On 2026-12-15, `GetMoney()` and the bag containers gave good answers at **every** point Midas reads them:
+  `PLAYER_LOGIN`, `PLAYER_ENTERING_WORLD`, `/midas chars` and `PLAYER_LOGOUT` (755g, 31 items in 88 slots each time).
+- **Unexplained:** earlier sessions (2026-12-14/15) saved gold 0 in all three samples and an empty bag list, with the
+  same read code and no error logged. Not reproduced since. Midas now keeps the last good data when the backpack shows
+  0 slots, or when gold reads 0 at login/logout for a character that had gold, and logs it in `charLog` as
+  "skipped" / "not loaded, kept". If such a line ever shows up, it records when it happened.
+
 ## Professions *(verified 2026-12-14, `probe.craft` from Alchemy, Cooking, First Aid, Herbalism, Fishing)*
 - The modern `C_TradeSkillUI` is the one to use; the classic `GetTradeSkillInfo` / `GetNumTradeSkills` are nil. It only
   answers for the profession whose window is open: `GetAllRecipeIDs()` lists every recipe of it (known or not:
