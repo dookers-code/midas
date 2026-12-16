@@ -29,7 +29,7 @@ _G.C_AuctionHouse = {
   GetNumReplicateItems = function() return #auctions end,
   GetReplicateItemInfo = function(i)
     local a = auctions[i + 1]
-    return "name", nil, a[2], nil, nil, nil, nil, 0, nil, a[3], nil, nil, nil, nil, nil, nil, a[1]
+    return "name", nil, a[2], a[4], nil, nil, nil, 0, nil, a[3], nil, nil, nil, nil, nil, nil, a[1]
   end,
 }
 
@@ -93,6 +93,28 @@ check("cheap lately: not a bargain", found[32] == nil)
 check("old samples, newest 3 used: still a bargain", found[33] ~= nil)
 check("half the market but not half of lately: not a bargain", found[34] == nil)
 check("lately under half the market (a crash): not a bargain, however cheap", found[35] == nil)
+
+-- Grey items (quality 0) are vendor junk, never bargains
+local steady = { h = { 2000, 2000, 2000 }, ht = { 10 * D, 11 * D, 12 * D } }
+MidasDB.quality = { [40] = 0, [41] = 1 }
+local infoCalls = 0
+_G.C_Item = { GetItemInfo = function(id)
+  infoCalls = infoCalls + 1
+  if id == 43 then return "Junk", "link", 0 end   -- not in MidasDB.quality yet: the item cache knows
+end }
+local qb = ns.FindBargains({ [40] = { 100, 1, 1 }, [41] = { 100, 1, 1 }, [42] = { 100, 1, 1 }, [43] = { 100, 1, 1 } },
+  { [40] = steady, [41] = steady, [42] = steady, [43] = steady }, 50)
+local qf = {}
+for _, e in ipairs(qb) do qf[e.id] = true end
+check("grey: not a bargain", not qf[40])
+check("white: a bargain", qf[41])
+check("quality unknown: still listed", qf[42])
+check("grey from the item cache: not a bargain, and remembered", not qf[43] and MidasDB.quality[43] == 0)
+infoCalls = 0
+ns.FindBargains({ [43] = { 100, 1, 1 } }, { [43] = steady }, 50)
+check("a remembered quality isn't asked again", infoCalls == 0)
+_G.C_Item = nil
+MidasDB.quality = nil
 check("market value from the last week (days 5-12: 1975)", found[30] and math.abs(found[30].mv - 1975) < 1e-9)
 
 -- A full scan records them, against the market value from before the scan --------------------------------
@@ -100,7 +122,7 @@ local key = "6933|1|Alliance"
 -- Market value 10s from three samples. A new sample of 4s 99c would pull it to about 8s 75c, and 4s 99c is not
 -- half of that: so the check must use the value from *before* this scan's sample goes in.
 MidasDB.prices = { [key] = { [2447] = { m = 1000, q = 50, t = clock - 86400, h = { 1000, 900, 1100 } } } }
-auctions = { { 2447, 5, 2495 }, { 2447, 20, 20000 } }   -- 5 at 4s 99c each: just over 50% under
+auctions = { { 2447, 5, 2495, 1 }, { 2447, 20, 20000, 1 } }   -- 5 at 4s 99c each: just over 50% under (white)
 scanFrame.scripts.OnEvent(scanFrame, "AUCTION_HOUSE_SHOW")
 ns.StartScan()
 timers = {}
@@ -114,6 +136,7 @@ check("scan: said so in chat", (function()
   for _, m in ipairs(printed) do if m:find("1 bargain at least 50%", 1, true) then return true end end
 end)())
 check("scan: prices still updated", MidasDB.prices[key][2447].m == 499)
+check("scan: item quality recorded", MidasDB.quality and MidasDB.quality[2447] == 1)
 
 -- A failure while looking for bargains keeps the scan -------------------------------------------------------
 local real = ns.FindBargains

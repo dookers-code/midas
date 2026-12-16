@@ -172,6 +172,22 @@ ns.BARGAIN_MIN_SAMPLES = 3   -- recent samples needed: with fewer the market val
 ns.BARGAIN_MAX = 50          -- the list keeps the deepest discounts only
 ns.BARGAIN_LATELY = 3        -- "lately": the median of the newest 3 samples
 
+-- Item quality (0 grey, 1 white, 2 green...): from full scans (MidasDB.quality), else the client's item cache.
+-- nil while neither knows.
+function ns.ItemQuality(id)
+  local q = MidasDB.quality and MidasDB.quality[id]
+  if q then return q end
+  if C_Item and C_Item.GetItemInfo then
+    local ok, _, _, quality = pcall(C_Item.GetItemInfo, id)
+    if ok and type(quality) == "number" then
+      MidasDB.quality = MidasDB.quality or {}
+      MidasDB.quality[id] = quality
+      return quality
+    end
+  end
+  return nil
+end
+
 -- items: { [itemID] = { lowest, quantity, auctions } } from a scan; db: MidasDB.prices[ahKey] before the scan
 -- updates it; pct: how far under market value (50 = half price or less). Returns { { id, p, mv, q, off } },
 -- deepest discount first; `off` is the share under market (0.6 = 60% under), `lately` the median of the newest
@@ -179,7 +195,8 @@ ns.BARGAIN_LATELY = 3        -- "lately": the median of the newest 3 samples
 --
 -- A bargain is a cheap listing in a steady market, not a market that fell. So the lowest must also be `pct`
 -- under the price lately, and the price lately must not already be under half the market value: when it is,
--- the item crashed (the Craftsman's Writs of December 2026 kept looking 99% off for days).
+-- the item crashed (the Craftsman's Writs of December 2026 kept looking 99% off for days). Grey items are left
+-- out too: vendor junk, listed by whoever, at whatever price.
 function ns.FindBargains(items, db, pct)
   local out = {}
   if not (db and pct and pct > 0) then return out end
@@ -190,7 +207,7 @@ function ns.FindBargains(items, db, pct)
     local recent = h and ns.RecentSamples(h, rec.ht)
     local mv = recent and #recent >= ns.BARGAIN_MIN_SAMPLES and ns.MarketValue(recent)
     local p = row[1]
-    if mv and mv >= ns.BARGAIN_MIN_MV and p and p > 0 and p <= mv * limit then
+    if mv and mv >= ns.BARGAIN_MIN_MV and p and p > 0 and p <= mv * limit and ns.ItemQuality(id) ~= 0 then
       local last = {}
       for i = math.max(1, #h - ns.BARGAIN_LATELY + 1), #h do last[#last + 1] = h[i] end
       local lately = median(last)
