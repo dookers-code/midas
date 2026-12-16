@@ -6,6 +6,8 @@
 //! midas search herb mv>5g              search, same language as the Prices tab and the portal
 //! midas search g:herbs --sort mv --desc
 //! midas archive                        add new scans from Midas.lua to midas.sqlite (like tools/ingest.py)
+//! midas sync                           show how a price sync between accounts would change each file
+//! midas sync --write                   do it (only with the game closed; each file is backed up first)
 //! ```
 //! `--db <path>` picks the scan archive for any command (default: MIDAS_DB, or midas.sqlite in the repo).
 
@@ -23,6 +25,7 @@ use midas_core::archive;
 use midas_core::data::{self, ArchiveMode, Data, LoadReport, SortKey};
 use midas_core::prices::ah_label;
 use midas_core::saved::{self, GroupEntry, MidasDb};
+use midas_core::sync;
 
 /// Look at Midas data from the terminal.
 // The `///` doc comments become the help text, and each field becomes an option or argument.
@@ -74,6 +77,13 @@ enum Command {
         /// A Midas.lua file (default: every account's file under WOW_DIR).
         path: Option<PathBuf>,
     },
+    /// Share price history between accounts on the same auction house. Without --write it only shows what
+    /// would change.
+    Sync {
+        /// Write the merged prices into every account's Midas.lua (the game must be closed).
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 /// The `--sort` choices. `ValueEnum` lets clap accept them by name and list them in `--help`.
@@ -114,6 +124,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Stats { path } => stats(&files_or_default(path), &db_path),
         Command::Archive { path } => archive_scans(&files_or_default(path), &db_path),
+        Command::Sync { write } => sync_prices(write),
         Command::Search {
             query,
             ah,
@@ -422,4 +433,64 @@ fn ago(time: Option<i64>, now: i64) -> String {
     } else {
         format!("{}d ago", secs / 86400)
     }
+}
+
+/// `midas sync`: which AH keys are one auction house, and what each account's file gains.
+fn sync_prices(write: bool) -> ExitCode {
+    let files = saved::saved_files(&saved::wow_dir());
+    if files.len() < 2 {
+        eprintln!(
+            "found {} Midas.lua file(s): a sync needs two accounts",
+            files.len()
+        );
+        return ExitCode::FAILURE;
+    }
+    let report = match sync::sync(&files, unix_now(), write) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for l in &report.links {
+        println!(
+            "{} and {}: {} of {} items had the same lowest price -> {}",
+            l.a,
+            l.b,
+            l.identical,
+            l.compared,
+            if l.same {
+                "one auction house"
+            } else {
+                "kept apart"
+            }
+        );
+    }
+    for f in &report.files {
+        println!("{} ({})", f.account, f.path.display());
+        for k in &f.keys {
+            let from = if k.from.len() > 1 {
+                format!(" with {}", k.from.join(" + "))
+            } else {
+                String::new()
+            };
+            println!(
+                "  {}{from}: {} -> {} items ({} new, {} updated)",
+                k.key, k.before, k.after, k.added, k.updated
+            );
+        }
+        println!(
+            "  names: {} added; vendor prices: {} changed",
+            f.names_added, f.vendor_changed
+        );
+    }
+    if report.written {
+        println!("Written. Backups:");
+        for b in &report.backups {
+            println!("  {}", b.display());
+        }
+    } else {
+        println!("Nothing written. Quit the game, then run: midas sync --write");
+    }
+    ExitCode::SUCCESS
 }

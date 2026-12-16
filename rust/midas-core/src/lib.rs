@@ -24,3 +24,4 @@ pub mod portal;
 pub mod prices;
 pub mod query;
 pub mod saved;
+pub mod sync;
