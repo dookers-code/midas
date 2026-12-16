@@ -15,7 +15,9 @@ use midas_core::chars::{CharsView, WhereRow};
 use midas_core::crafting::{CraftChar, QueueView, RecipeRow};
 use midas_core::data::{ArchiveMode, ScanInfo, SearchResult};
 use midas_core::ledger::LedgerView;
-use midas_core::portal::{self, GroupsView, ItemView, Logs, Portal, StateView};
+use midas_core::portal::{
+    self, GroupsView, ItemView, ItemWeek, Logs, Portal, StateView, TimingView,
+};
 use midas_core::{archive, saved};
 // `Emitter` and `Manager` are traits: importing them is what makes `app.emit(...)` and `app.state()`
 // available as methods. (A trait's methods can only be called where the trait is in scope.)
@@ -142,6 +144,28 @@ async fn ledger(portal: State<'_, Shared>) -> Result<LedgerView, String> {
     Ok(lock(&portal)?.current().ledger())
 }
 
+/// Best day to buy and sell. `offset` is the page's time zone in seconds east of UTC, so weekdays are yours.
+#[tauri::command]
+async fn timing(
+    portal: State<'_, Shared>,
+    ah: Option<String>,
+    offset: Option<i64>,
+    limit: Option<usize>,
+) -> Result<TimingView, String> {
+    Ok(lock(&portal)?
+        .current()
+        .timing(ah.as_deref(), offset.unwrap_or(0), limit.unwrap_or(100)))
+}
+
+#[tauri::command]
+async fn item_week(
+    portal: State<'_, Shared>,
+    id: u32,
+    offset: Option<i64>,
+) -> Result<Vec<ItemWeek>, String> {
+    Ok(lock(&portal)?.current().item_week(id, offset.unwrap_or(0)))
+}
+
 /// "Where is it?" (`where` is a Rust keyword, hence the name).
 #[tauri::command]
 async fn holdings(
@@ -223,6 +247,8 @@ fn main() {
             recipes,
             craft_queue,
             ledger,
+            timing,
+            item_week,
             reload
         ])
         // `generate_context!` is a macro that reads tauri.conf.json at compile time and bakes the

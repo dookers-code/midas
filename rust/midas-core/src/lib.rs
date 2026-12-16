@@ -25,3 +25,4 @@ pub mod prices;
 pub mod query;
 pub mod saved;
 pub mod sync;
+pub mod timing;

@@ -72,6 +72,12 @@ tbody tr.link { cursor: pointer; }
 tbody tr.link:hover td { background: var(--surface-2); }
 .id { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .up { color: var(--up); } .down { color: var(--down); }
+.weekbars { display: grid; grid-template-columns: 92px 1fr 64px 150px; gap: 6px 12px; align-items: center; font-size: 13px; }
+.weekbars .track { position: relative; height: 14px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 12%, transparent); }
+.weekbars .mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
+.weekbars .fill { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.weekbars .fill.cheap { background: var(--down); } .weekbars .fill.dear { background: var(--up); }
+.weekbars .tag { font-size: 11px; color: var(--accent); margin-left: 6px; }
 .foot { padding: 10px 12px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line-soft); display: flex; justify-content: space-between; }
 
 .money .g { color: var(--gold); } .money .s { color: var(--silver); } .money .c { color: var(--copper); }
@@ -146,6 +152,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
       <a href="#/chars" data-v="chars" id="navChars" hidden>Characters</a>
       <a href="#/craft" data-v="craft" id="navCraft" hidden>Crafting</a>
       <a href="#/ledger" data-v="ledger" id="navLedger" hidden>Ledger</a>
+      <a href="#/timing" data-v="timing" id="navTiming" hidden>Timing</a>
       <a href="#/groups" data-v="groups">Groups</a>
       <a href="#/scans" data-v="scans">Scans</a>
       <a href="#/logs" data-v="logs">Logs</a>
@@ -169,6 +176,9 @@ function h(tag, attrs, ...kids) {
     if (v == null || v === false) continue;
     if (k === "class") el.className = v;
     else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    // Through the style object, not the attribute: the desktop app's security policy drops `style="…"`
+    // attributes (Tauri hashes the page's <style>, which switches off 'unsafe-inline'), but not this.
+    else if (k === "style") el.style.cssText = v;
     else el.setAttribute(k, v);
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
@@ -260,7 +270,7 @@ window.addEventListener("hashchange", render);
 // The desktop app tells the page when the game wrote new data (/reload, logout), so it redraws by itself.
 if (window.__TAURI__) window.__TAURI__.event.listen("data-changed", () => render());
 // Character pages exist only in the desktop app (the Python portal has no /api/chars).
-if (window.__TAURI__) for (const id of ["navChars", "navCraft", "navLedger"]) document.getElementById(id).hidden = false;
+if (window.__TAURI__) for (const id of ["navChars", "navCraft", "navLedger", "navTiming"]) document.getElementById(id).hidden = false;
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();
@@ -277,7 +287,7 @@ async function render() {
     await loadState();
     if (my !== renderSeq) return;
     const warn = S.state.warnings.map(w => h("div", { class: "warn" }, w));
-    const view = { items: viewItems, item: viewItem, chars: viewChars, craft: viewCraft, ledger: viewLedger, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
+    const view = { items: viewItems, item: viewItem, chars: viewChars, craft: viewCraft, ledger: viewLedger, timing: viewTiming, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
     const node = await view(r, my);
     if (node && my === renderSeq) main.replaceChildren(...warn, node);
   } catch (e) {
@@ -450,7 +460,12 @@ async function viewItem(r, my) {
 
   const chart = h("div", { class: "section" }, h("h2", null, "Lowest price over time"), h("div", { class: "card" }, priceChart(it.ahs)));
 
-  const scanRows = it.ahs.flatMap(a => a.scans.map(sc => ({ ...sc, label: a.label }))).sort((a, b) => b.t - a.t);
+  // Archived scans are kept by AH label, so two AH keys with the same label ("Alliance" on two connected
+  // servers) list the same scans: show each once.
+  const seenScan = new Set();
+  const scanRows = it.ahs.flatMap(a => a.scans.map(sc => ({ ...sc, label: a.label })))
+    .filter(sc => { const k = `${sc.t}|${sc.label}|${sc.mode}`; return !seenScan.has(k) && seenScan.add(k); })
+    .sort((a, b) => b.t - a.t);
   const scans = h("div", { class: "card" }, scanRows.length ? h("table", null,
     h("thead", null, h("tr", null, h("th", null, "Scan"), h("th", null, "AH"), h("th", null, "Kind"), h("th", { class: "num" }, "Lowest"), h("th", { class: "num" }, "Quantity"), h("th", { class: "num" }, "Auctions"))),
     h("tbody", null, scanRows.map(sc => h("tr", null, h("td", null, when(sc.t)), h("td", { class: "sub" }, sc.label), h("td", { class: "sub" }, sc.mode),
@@ -460,10 +475,87 @@ async function viewItem(r, my) {
   const lists = h("div", { class: "card", style: "padding:14px" }, it.listings.length ? it.listings.map(ladder)
     : h("div", { class: "empty" }, "No live listings saved. Search this item at the AH (Shopping or Post tab) to record them."));
 
-  return h("div", null, back, title, tiles, chart,
+  const bestDay = window.__TAURI__ ? await itemWeekSection(it.id) : null;
+  return h("div", null, back, title, tiles, chart, bestDay,
     h("div", { class: "cols" },
       h("div", { class: "section" }, h("h2", null, "Listings"), lists),
       h("div", { class: "section" }, h("h2", null, "Scans"), scans)));
+}
+
+// ---------------------------------------------------------------- Timing (desktop app only, #24)
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// Your time zone, in seconds east of UTC: weekdays are counted by your own clock.
+function utcOffset() { return -new Date().getTimezoneOffset() * 60; }
+// (Not `pct`: the page has one already, and a later function of the same name silently replaces an earlier one.)
+function ratioPct(r) {
+  if (r == null) return "–";
+  const p = Math.round((r - 1) * 100);
+  return p === 0 ? "±0%" : (p > 0 ? "+" : "−") + Math.abs(p) + "%";
+}
+
+// One row per weekday, Monday first: a bar left of the middle line when that day is cheaper than usual,
+// right when dearer. Days seen in fewer than two weeks are shown faintly: too little to go on.
+function weekBars(days, what) {
+  const rows = [1, 2, 3, 4, 5, 6, 0].map(i => days[i]);
+  const max = Math.max(0.1, ...rows.filter(d => d.ratio != null).map(d => Math.abs(d.ratio - 1)));
+  return h("div", { class: "weekbars" }, rows.flatMap(d => {
+    const label = h("div", null, DAYS[d.day], d.day === 2 ? h("span", { class: "tag", title: "US weekly reset: Tuesday 15:00 UTC" }, "reset") : null);
+    if (d.ratio == null) return [label, h("div", { class: "track" }, h("span", { class: "mid" })), h("div", { class: "num muted" }, "–"),
+      h("div", { class: "sub" }, d.n ? `${fmtNum(d.n)} ${what}` : "no scans yet")];
+    const off = d.ratio - 1, w = Math.min(50, Math.abs(off) / max * 50);
+    const fill = h("span", { class: "fill " + (off < 0 ? "cheap" : "dear"), style: off < 0 ? `right:50%;width:${w}%` : `left:50%;width:${w}%` });
+    const faint = d.weeks < 2;
+    return [label, h("div", { class: "track", style: faint ? "opacity:.45" : null }, fill, h("span", { class: "mid" })),
+      h("div", { class: "num " + (off < 0 ? "down" : off > 0 ? "up" : "muted") }, ratioPct(d.ratio)),
+      h("div", { class: "sub" }, `${fmtNum(d.n)} ${what} · ${d.weeks} week${d.weeks === 1 ? "" : "s"}` + (faint ? " (too few)" : ""))];
+  }));
+}
+
+async function viewTiming(r, my) {
+  const v = await api("/api/timing", { ah: S.ah, offset: utcOffset(), limit: 100 });
+  if (my !== renderSeq) return null;
+  document.title = "Timing · Midas";
+  if (!v.considered) return h("div", { class: "empty" }, "Not enough price history yet: each item needs ten or more scans.");
+  const weeks = Math.floor(v.span_days / 7);
+  const early = v.span_days < 28;
+  const tiles = h("div", { class: "tiles" },
+    [["History", `${Math.round(v.span_days)} days`, early ? "early days: patterns firm up after about four weeks" : `${weeks} weeks of scans`],
+     ["Items with a pattern", fmtNum(v.patterns), `of ${fmtNum(v.enough)} with two weeks of history and a day order that held every week`],
+     ["Day after reset", ratioPct(v.after_reset), "the 24 hours after Tuesday's reset, against each item's usual price"],
+     ["Rest of the week", ratioPct(v.rest_of_week), "every other hour of the week"]]
+      .map(([k, val, hint]) => h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, val), h("div", { class: "h" }, hint))));
+  const table = v.rows.length ? h("table", null,
+    h("thead", null, h("tr", null, h("th", null, "Item"), h("th", null, "Buy on"), h("th", null, "Sell on"), h("th", { class: "num" }, "Swing"),
+      h("th", { class: "num" }, "Market value"), h("th", { class: "num" }, "Quantity"), h("th", { class: "num" }, "Points"))),
+    h("tbody", null, v.rows.map(x => h("tr", { class: "link", onclick: () => go("#/item/" + x.id) },
+      h("td", null, x.name || ("item " + x.id)), h("td", { class: "down" }, DAYS[x.cheapest]), h("td", { class: "up" }, DAYS[x.dearest]),
+      h("td", { class: "num" }, "+" + Math.round(x.swing * 100) + "%"), h("td", { class: "num" }, money(x.mv)),
+      h("td", { class: "num" }, fmtNum(x.q)), h("td", { class: "num" }, fmtNum(x.points))))))
+    : h("div", { class: "empty" }, "No item has a steady weekly pattern yet. It needs at least two weeks of scans on the same weekdays.");
+  return h("div", null,
+    h("p", { class: "sub", style: "margin-top:0" },
+      "Each price is compared with the item's usual price that week (the median of its scans 3½ days either side), so a slow rise or fall doesn't count. " +
+      "Days are by your own clock. Scan on more weekdays to fill the gaps."),
+    tiles,
+    h("div", { class: "section" }, h("h2", null, "The market's week", h("span", { class: "muted", style: "font-weight:400" }, ` · ${v.label} AH, server ${v.key.split("|")[0]}`)),
+      h("div", { class: "card" }, weekBars(v.market, "items"))),
+    h("div", { class: "section" }, h("h2", null, "Items with the biggest weekly swing",
+      h("span", { class: "muted", style: "font-weight:400" }, ` · ${v.rows.length < v.patterns ? `top ${v.rows.length} of ${fmtNum(v.patterns)}` : fmtNum(v.rows.length)} · 100+ listed, 10s or more`)), h("div", { class: "card flush" }, table)));
+}
+
+// The item page's "Best day" section: the item's own week on each AH that has history for it.
+async function itemWeekSection(id) {
+  let weeks;
+  try { weeks = await api("/api/item_week", { id, offset: utcOffset() }); } catch { return null; }
+  if (!weeks.length) return null;
+  return h("div", { class: "section" }, h("h2", null, "Best day to buy and sell"),
+    weeks.map(w => h("div", { class: "card", style: "margin-bottom:10px" },
+      h("p", { class: "sub", style: "margin-top:0" }, `${w.label} AH, server ${w.key.split("|")[0]} · ` + (w.enough
+        ? `cheapest on ${DAYS[w.cheapest]}, dearest on ${DAYS[w.dearest]} (${"+" + Math.round(w.swing * 100)}%), the same way round in all ${w.held_weeks} weeks that had both`
+        : !w.steady ? "the price moved too much over this time to see a weekly pattern"
+        : w.span_days < 14 ? `${Math.round(w.span_days)} days of history: a pattern needs two weeks`
+        : "no steady pattern yet: the cheapest day changes from week to week")),
+      weekBars(w.days, "scans"))));
 }
 
 // ---------------------------------------------------------------- Groups, Scans, Logs
