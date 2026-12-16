@@ -22,6 +22,7 @@ use crate::ledger::{self, LedgerView};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::Row;
 use crate::saved::{self, Group, GroupEntry, ItemId, LastScan};
+use crate::timing;
 
 /// The most rows one search may return, as in the Python portal.
 pub const MAX_LIMIT: usize = 5000;
@@ -360,6 +361,90 @@ impl Snapshot {
         crafting::queue_view(&self.data, guid, now)
     }
 
+    /// Best day to buy and sell (#24) on one AH: the market's week, and the items whose price swings most by
+    /// weekday. `utc_offset` is the page's time zone in seconds east of UTC (weekdays are the player's own).
+    pub fn timing(&self, ah: Option<&str>, utc_offset: i64, limit: usize) -> TimingView {
+        let data = &self.data;
+        let Some(key) = data.resolve_ah(ah) else {
+            return TimingView::default();
+        };
+        let mut items: Vec<(TimingRow, timing::Week)> = Vec::new();
+        let mut span_days: f64 = 0.0;
+        for row in data.rows(key) {
+            let points = data.item_points(key, row.id);
+            if points.len() < timing::MIN_POINTS {
+                continue;
+            }
+            let week = timing::week(&points, utc_offset);
+            span_days = span_days.max(week.span_days);
+            let r = TimingRow {
+                id: row.id,
+                name: row.name.clone(),
+                mv: row.mv,
+                qty: row.qty,
+                points: week.points,
+                cheapest: week.cheapest,
+                dearest: week.dearest,
+                swing: week.swing,
+            };
+            items.push((r, week));
+        }
+        let weeks: Vec<&timing::Week> = items.iter().map(|(_, w)| w).collect();
+        let market = timing::market(&weeks);
+        let mut after = Vec::new();
+        let mut rest = Vec::new();
+        for w in weeks.iter().filter(|w| w.enough) {
+            after.extend(w.after_reset);
+            rest.extend(w.rest_of_week);
+        }
+        let considered = items.len();
+        // Counted before `items` is consumed below: `weeks` borrows from `items`, so it must be done first.
+        let enough = weeks.iter().filter(|w| w.enough).count();
+        // Ranked by swing, among items many players trade (100+ listed, 10s or more): a weekly rhythm comes
+        // from lots of buyers and sellers, and a thin market's one odd listing would look like one.
+        let mut rows: Vec<TimingRow> = items
+            .into_iter()
+            .map(|(r, _)| r)
+            .filter(|r| r.swing.is_some() && r.mv >= 1000.0 && r.qty >= 100.0)
+            .collect();
+        rows.sort_by(|a, b| b.swing.unwrap_or(0.0).total_cmp(&a.swing.unwrap_or(0.0)));
+        let patterns = rows.len();
+        rows.truncate(limit);
+        TimingView {
+            key: key.to_string(),
+            label: ah_label(key).to_string(),
+            span_days,
+            considered,
+            enough,
+            market,
+            after_reset: timing::median(&mut after),
+            rest_of_week: timing::median(&mut rest),
+            patterns,
+            rows,
+        }
+    }
+
+    /// One item's week on every AH that has history for it (the item page's "Best day" section). Archived
+    /// scans are kept by AH label ("Alliance"), so two keys with the same label share them: one week per label
+    /// (the active AH's, as `ah_keys` lists it first), not the same week twice.
+    pub fn item_week(&self, id: ItemId, utc_offset: i64) -> Vec<ItemWeek> {
+        let data = &self.data;
+        let mut labels = HashSet::new();
+        data.ah_keys()
+            .into_iter()
+            // `insert` returns false when the label was already there.
+            .filter(|key| labels.insert(ah_label(key)))
+            .filter_map(|key| {
+                let points = data.item_points(key, id);
+                (!points.is_empty()).then(|| ItemWeek {
+                    key: key.to_string(),
+                    label: ah_label(key).to_string(),
+                    week: timing::week(&points, utc_offset),
+                })
+            })
+            .collect()
+    }
+
     /// The ledger: every entry newest first, money in and out per item, and the totals (desktop app only).
     pub fn ledger(&self) -> LedgerView {
         let char_names = self
@@ -447,6 +532,45 @@ pub struct ItemView {
     pub ahs: Vec<ItemAh>,
     pub listings: Vec<ListingView>,
     pub groups: Vec<String>,
+}
+
+/// The Timing page (`timing`): see [`Snapshot::timing`].
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TimingView {
+    pub key: String,
+    pub label: String,
+    /// The longest history of any item, in days.
+    pub span_days: f64,
+    /// Items with enough points to look at, and those with enough history to name days.
+    pub considered: usize,
+    pub enough: usize,
+    pub market: Vec<timing::Day>,
+    pub after_reset: Option<f64>,
+    pub rest_of_week: Option<f64>,
+    /// Items in the ranking before `limit` cut it short.
+    pub patterns: usize,
+    pub rows: Vec<TimingRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TimingRow {
+    pub id: ItemId,
+    pub name: Option<String>,
+    pub mv: f64,
+    #[serde(rename = "q")]
+    pub qty: f64,
+    pub points: usize,
+    pub cheapest: Option<u8>,
+    pub dearest: Option<u8>,
+    pub swing: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemWeek {
+    pub key: String,
+    pub label: String,
+    #[serde(flatten)]
+    pub week: timing::Week,
 }
 
 /// One item on one AH. Every number is `Option`: `null` in JSON when unknown (the page shows "–").

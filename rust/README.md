@@ -598,3 +598,36 @@ cargo run -p midas-cli -- sync --write
    `cargo test sync_two_files`. Why does the second sync find a change?
 2. Add `--min-share 0.5` to `midas sync` to set the "same auction house" share, and pass it down to `compare`.
 3. `write_value` sorts keys; the game doesn't. Why is sorting useful for us, even though the game ignores order?
+
+### Lesson 11: medians, sliding windows, and testing what you meant (PR: best day to buy and sell)
+Read `midas-core/src/timing.rs`: `ratios`, then `week`.
+
+- **A median instead of an average.** One absurd listing pulls an average anywhere; it barely moves a median.
+  `median` sorts with `f64::total_cmp`, because `f64` has no plain `Ord` (NaN isn't less or greater than
+  anything) and `sort` needs a total order.
+- **A sliding window.** `ratios` compares each price with the median of the scans 3½ days either side. The
+  window's two ends (`lo`, `hi`) only ever move forward, so the whole pass is quick however long the history.
+- **`div_euclid` and `rem_euclid`.** `-1 / 86400` is 0 in Rust (it rounds towards zero); `(-1i64).div_euclid(86400)`
+  is -1 (it rounds down). For "which day is this time on", rounding down is what you want.
+- **Tuple keys and `BTreeMap::range`.** `(day, week)` keys sort by day first, so `range((day, MIN)..=(day, MAX))`
+  is every week of one day, in order.
+- **The borrow checker, for real.** In `Snapshot::timing`, `weeks` holds references into `items`. Moving `items`
+  (with `into_iter()`) while `weeks` is still used later is refused: `cannot move out of items because it is
+  borrowed`. The fix was to use `weeks` first (count `enough`), then move.
+- **Testing the rule, not just the output.** The first tests passed, but breaking the "same order every week"
+  rule on purpose didn't fail any of them: the test data failed for another reason. `a_day_order_must_hold_every_week`
+  and `a_steep_trend_hides_the_week` are built so that only that one rule decides. Break the rule, and that
+  test fails.
+- **What the real data taught.** At first gear and recipes topped the list with 1,000% swings: one cheap listing
+  on a Monday, twice, looked like a pattern. A crash (1g to 80c in two weeks) looked like one too. Hence the
+  rules that a point needs scans on both sides, a steady price (under 2x drift), the same order every week, and
+  100+ listed for the ranking.
+- **A page bug from the security policy.** The bars drew in a browser but not in the app: Tauri adds hashes for
+  the page's own `<style>`, and with a hash present the browser ignores `'unsafe-inline'`, so every
+  `style="..."` attribute was dropped. `h()` now sets `el.style.cssText`, which the policy allows.
+
+**Try it yourself**
+1. Change `MAX_DRIFT` to 5.0 and run `cargo test timing`. Which test fails, and why?
+2. Add the hour of day: group by `(t + offset).rem_euclid(DAY) / 3600` into four 6-hour blocks.
+3. `weekday` counts from Thursday because 1 January 1970 was one. Work out by hand which weekday Unix time
+   1,797,400,000 is, then check it with a test.

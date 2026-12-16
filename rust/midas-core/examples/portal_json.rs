@@ -52,6 +52,21 @@ fn main() {
         Some("logs") => serde_json::to_string(&snap.logs()),
         Some("chars") => serde_json::to_string(&snap.chars()),
         Some("ledger") => serde_json::to_string(&snap.ledger()),
+        // `timing [offset-seconds]`, `week <item id> [offset-seconds]`
+        Some("timing") => serde_json::to_string(&snap.timing(
+            None,
+            arg(1).map_or(0, |o| o.parse().expect("offset")),
+            100,
+        )),
+        Some("week") => serde_json::to_string(
+            &snap.item_week(
+                arg(1)
+                    .expect("week needs an item ID")
+                    .parse()
+                    .expect("item ID"),
+                arg(2).map_or(0, |o| o.parse().expect("offset")),
+            ),
+        ),
         Some("crafting") => serde_json::to_string(&snap.crafting()),
         Some("recipes") => serde_json::to_string(&snap.recipes(
             arg(1).expect("recipes needs a character GUID"),
