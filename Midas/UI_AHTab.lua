@@ -12,28 +12,34 @@ local function create()
   if created or not host then return end
   created = true
 
-  -- Dark purple when idle; larger and gold while the Midas view is open.
-  local tab = UI.Box(host, "MidasAHTab", 0.15, 0.08, 0.24, 1)
-  tab:SetSize(80, 27)
+  -- Styled like the tab buttons in the same row: dark with a thin gold border and gold text; when selected, a
+  -- bright gold border, a gold glow rising from the bottom and white text. Drawn here rather than with
+  -- Blizzard's tab templates, which would tie it into their tab system (taint).
+  local tab = UI.Box(host, "MidasAHTab", 0.11, 0.1, 0.08, 1)
+  tab:SetSize(100, 27)
   tab:SetFrameLevel(host:GetFrameLevel() + 120)   -- stay above other addons' buttons in the same row
   tab:EnableMouse(true)
+  local glow = tab:CreateTexture(nil, "ARTWORK")
+  glow:SetPoint("TOPLEFT", 1, -1)
+  glow:SetPoint("BOTTOMRIGHT", -1, 1)
+  UI.Gradient(glow, { 0.85, 0.58, 0.1, 0.85 }, { 0.3, 0.2, 0.04, 0.1 })
   local hl = tab:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  hl:SetColorTexture(1, 1, 1, 0.08)
-  local fs = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  hl:SetPoint("TOPLEFT", 1, -1)
+  hl:SetPoint("BOTTOMRIGHT", -1, 1)
+  hl:SetColorTexture(1, 0.82, 0, 0.1)
+  local fs = tab:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")   -- the game's font, like its neighbours
   fs:SetPoint("CENTER", 0, 0)
   fs:SetText("Midas")
   local function setSelected(on)
+    glow:SetShown(on)
     if on then
-      tab:SetSize(96, 33)
-      tab:SetBackdropColor(0.42, 0.32, 0.07, 1)
+      tab:SetHeight(34)
       tab:SetBackdropBorderColor(1, 0.82, 0, 1)
       fs:SetTextColor(1, 1, 1)
     else
-      tab:SetSize(80, 27)
-      tab:SetBackdropColor(0.15, 0.08, 0.24, 1)
-      tab:SetBackdropBorderColor(0.45, 0.28, 0.7, 1)
-      fs:SetTextColor(0.78, 0.65, 1)
+      tab:SetHeight(27)
+      tab:SetBackdropBorderColor(0.55, 0.47, 0.3, 1)
+      fs:SetTextColor(1, 0.82, 0)
     end
   end
   setSelected(false)
@@ -46,7 +52,7 @@ local function create()
   if last and not auctionator then
     tab:SetPoint("TOPLEFT", last, "TOPRIGHT", 0, 0)   -- top edge fixed: selecting grows it downward
   else
-    tab:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -20, 1)   -- top edge fixed: selecting grows it downward and to the left
+    tab:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -20, 1)   -- top edge fixed: selecting grows it downward
   end
   tab:SetScript("OnMouseUp", function(_, button)
     if button ~= "LeftButton" then return end

@@ -158,6 +158,16 @@ function UI.Check(parent)
   return c
 end
 
+-- A vertical gradient, bottom colour to top colour ({ r, g, b, a } each). Newer clients take colour objects,
+-- older ones numbers (SetGradientAlpha); a flat colour if neither works.
+function UI.Gradient(tex, bottom, top)
+  tex:SetColorTexture(1, 1, 1, 1)
+  if CreateColor and pcall(tex.SetGradient, tex, "VERTICAL", CreateColor(unpack(bottom)), CreateColor(unpack(top))) then return end
+  if tex.SetGradientAlpha and pcall(tex.SetGradientAlpha, tex, "VERTICAL",
+      bottom[1], bottom[2], bottom[3], bottom[4], top[1], top[2], top[3], top[4]) then return end
+  tex:SetColorTexture(bottom[1], bottom[2], bottom[3], (bottom[4] + top[4]) / 2)
+end
+
 -- A window tab: plain text, a gold underline when selected.
 function UI.Tab(parent, text, onClick)
   local t = CreateFrame("Button", nil, parent)
@@ -409,7 +419,41 @@ function UI.RegisterPanel(key, label, build, onShow, tick)
   UI.order[#UI.order + 1] = key
 end
 
+-- Where each tab lives: "ah" only on the auction house's Midas tab (docked), "window" only in the /midas window.
+-- A tab not listed is in both (Craft: browse recipes anywhere, shop for reagents at the AH).
+UI.WHERE = { scan = "ah", shopping = "ah", post = "ah", auctions = "ah",
+  prices = "window", groups = "window", settings = "window" }
+UI.last = {}   -- the last tab used in each place
+
+local function place() return UI.docked and "ah" or "window" end
+function UI.InPlace(key, where)
+  local w = UI.WHERE[key]
+  return w == nil or w == (where or place())
+end
+function UI.Tabs(where)
+  local out = {}
+  for _, key in ipairs(UI.order) do
+    if UI.InPlace(key, where) then out[#out + 1] = key end
+  end
+  return out
+end
+local function defaultTab(where)
+  local last = UI.last[where]
+  if last and UI.InPlace(last, where) then return last end
+  return UI.Tabs(where)[1]
+end
+
 function UI.Select(key)
+  if key and UI.panels[key] and not UI.InPlace(key) then
+    -- the other place's tab: switch places (Craft's "Shop for reagents" or Scan's bargains go to Shopping)
+    if UI.WHERE[key] == "ah" then
+      local host = _G.AuctionHouseFrame
+      if host and host:IsShown() then return UI.Dock(host, key) end
+      return ns.Print(("%s is on the auction house's Midas tab: open the auction house first."):format(UI.panels[key].label))
+    end
+    UI.Undock(false, key)
+    return
+  end
   if not frame then return end
   for k, p in pairs(UI.panels) do
     if p.frame then p.frame:SetShown(k == key) end
@@ -424,6 +468,7 @@ function UI.Select(key)
   end
   p.frame:Show()
   UI.current = key
+  UI.last[place()] = key
   if p.onShow then p.onShow(p.frame) end
 end
 
@@ -437,14 +482,20 @@ end
 local function placeTabs(tabY)
   local w = frame:GetWidth()
   if not w or w <= 0 then w = WIDTH end
-  local step = UI.TabStep(w, #UI.order)
+  local keys = UI.Tabs()
+  local step = UI.TabStep(w, #keys)
   local x = 12
   for _, key in ipairs(UI.order) do
+    local p = UI.panels[key]
+    if p.tab then p.tab:Hide() end
+  end
+  for _, key in ipairs(keys) do
     local p = UI.panels[key]
     if p.tab then
       p.tab:SetWidth(step - 4)
       p.tab:ClearAllPoints()
       p.tab:SetPoint("TOPLEFT", frame, "TOPLEFT", x, tabY)
+      p.tab:Show()
       x = x + step
     end
   end
@@ -545,12 +596,16 @@ function UI.Dock(host, key)
   setSpecial(false)   -- Escape should close the auction house, not just our overlay
   layout(true)
   frame:Show()
-  UI.Select(key or UI.current or UI.order[1])
+  UI.Select(key or defaultTab("ah"))
   if UI.onDockChanged then UI.onDockChanged(true) end
 end
 
-function UI.Undock(hide)
-  if not frame or not UI.docked then return end
+function UI.Undock(hide, key)
+  if not frame then build() end
+  if not UI.docked then
+    if not hide then frame:Show(); UI.Select(key or defaultTab("window")) end
+    return
+  end
   UI.docked = nil
   frame:SetParent(UIParent)
   frame:SetFrameStrata("HIGH")
@@ -562,6 +617,7 @@ function UI.Undock(hide)
   layout(false)
   frame:SetShown(not hide)
   if UI.onDockChanged then UI.onDockChanged(false) end
+  if not hide then UI.Select(key or defaultTab("window")) end
 end
 
 function UI.Toggle(key)
@@ -571,7 +627,7 @@ function UI.Toggle(key)
     frame:Hide()
   else
     frame:Show()
-    UI.Select(key or UI.current or UI.order[1])
+    UI.Select(key or defaultTab("window"))
   end
 end
 

@@ -192,6 +192,8 @@ No Blizzard scroll templates: `UI.List` is a virtual list (a few row buttons + a
 a thin scrollbar). Also `UI.Menu` (popup list), `UI.Prompt` (text input dialog), `UI.Confirm` (warning dialog),
 `UI.Box`, `UI.Button`, `UI.EditBox`, `UI.Check`, `UI.Tab`, `UI.Text`. Panels register with `UI.RegisterPanel(key, label, build, onShow, tick)`
 and build lazily. The main window can **dock** into another frame (`UI.Dock/Undock`), which is how the AH tab works.
+`UI.WHERE` says where each tab lives (`"ah"`: docked only, `"window"`: `/midas` only, unlisted: both); `UI.Select` of a
+tab from the other place docks or undocks, and `UI.last` remembers the last tab in each place.
 
 **The look** matches the desktop app (#21): `UI.C` is the app's dark palette (`tools/portal.html` `:root`), and
 `UI.SELECTED` is a selected row. The font is Arial Narrow (`Fonts\\ARIALN.TTF`, in every client), as the font objects
