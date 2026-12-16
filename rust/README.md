@@ -634,3 +634,43 @@ Read `midas-core/src/timing.rs`: `ratios`, then `week`.
 2. Add the hour of day: group by `(t + offset).rem_euclid(DAY) / 3600` into four 6-hour blocks.
 3. `weekday` counts from Thursday because 1 January 1970 was one. Work out by hand which weekday Unix time
    1,797,400,000 is, then check it with a test.
+
+### Lesson 12: one function for two programs, a guard in a block, `#[cfg]` (PR: the Sync button)
+
+The Scans page in the app has a **Sync prices between accounts** section. It runs a dry run as the page
+opens and shows what each account's `Midas.lua` would gain. With the game closed, **Sync now**, then
+**Confirm**, writes the files, exactly as `midas sync --write` does.
+
+- **One function, two callers.** The CLI used to find the files, open the archive, sync and store the links
+  itself. That moved into `sync::run_all`, which `midas sync` and the app's `sync_accounts` command both call,
+  so the two can't drift apart. The same goes for the words: `Link::verdict` is a method that both print.
+- **A method on your own struct.** `impl Link { pub fn verdict(&self) -> &'static str }` adds a method to
+  `Link`. `&self` borrows the link it's called on. `&'static str` means "a string that lives for the whole
+  program": the four answers are string literals baked into the binary, so no allocation is needed.
+- **A block that ends a lock.** In `sync_accounts`, the lock is taken inside `{ ... }`, and the paths are copied
+  out with `to_path_buf()`. The guard dies at the closing brace, before the slow sync starts, so the other
+  commands (the page loading) don't wait two seconds for it. The copy is needed because `paths()` returns
+  `&Path` references that borrow from the `Portal`, and a borrow can't outlive the guard it came through.
+- **Returning two references.** `Portal::paths(&self) -> (&Path, &Path)` hands out a tuple of borrows. Rust works
+  out that both borrow from `self` (lifetime elision), so nothing needs writing out.
+- **`#[cfg(windows)]` and extension traits.** `wow_running()` runs `tasklist`. From the app, which has no console,
+  Windows would flash a black console window each time. `creation_flags(CREATE_NO_WINDOW)` stops that, but the
+  method only exists on Windows, through the `std::os::windows::process::CommandExt` trait. `#[cfg(windows)]`
+  compiles the block only there, so the crate still builds on Linux. It's the same pattern as Lesson 5a's
+  `cfg_attr`, applied to a block.
+- **`zip`.** The CLI walks the links and their verdicts side by side:
+  `report.links.iter().zip(&run.verdicts)` gives pairs until either runs out.
+- **The page waits for a second click.** **Sync now** becomes **Confirm: write 2 files**, the same idea as Buy
+  and Confirm in the addon. After a write the files change, the app's watcher reloads them, and the page redraws.
+  A small `lastSync` variable keeps "Synced just now" on screen through that redraw.
+
+**What you should see:** with the game running, the section shows what would change and "Quit the game to
+sync". Quit the game, press **Check again**, then **Sync now** and **Confirm**. It says "Synced just now", and
+running the check again says "Nothing to sync".
+
+**Try it yourself**
+1. Change `verdict` to return a `String` built with `format!` that includes the item counts. What else has to
+   change, and why can't it stay `&'static str`?
+2. Drop the block: take the lock with `let p = lock(&portal)?;`, then `let (wow, db) = p.paths();`, and pass those
+   to `sync::run_all` directly. It compiles (no `to_path_buf` needed now). Why is it worse anyway?
+3. Remove `#[cfg(windows)]` from the block in `wow_running` and imagine building on Linux: which line would fail?

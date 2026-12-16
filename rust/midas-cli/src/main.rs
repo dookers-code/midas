@@ -437,52 +437,23 @@ fn ago(time: Option<i64>, now: i64) -> String {
 
 /// `midas sync`: which AH keys are one auction house, and what each account's file gains.
 fn sync_prices(write: bool, db_path: &Path) -> ExitCode {
-    let files = saved::saved_files(&saved::wow_dir());
-    if files.len() < 2 {
-        eprintln!(
-            "found {} Midas.lua file(s): a sync needs two accounts",
-            files.len()
-        );
-        return ExitCode::FAILURE;
-    }
-    // Links found by earlier syncs live in the archive, so they hold even when today's scans can't show them.
-    let con = match archive::open(db_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: {}: {e}", db_path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    let known = sync::known_links(&con).unwrap_or_default();
-    let report = match sync::sync(&files, unix_now(), write, &known) {
+    // `sync::run_all` finds the files, uses the links earlier syncs stored in the archive (so they hold even when
+    // today's scans can't show them) and stores the new ones. The app's Sync box calls the same function.
+    let run = match sync::run_all(&saved::wow_dir(), db_path, unix_now(), write) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    if let Err(e) = sync::remember_links(&con, &report.links, unix_now()) {
-        eprintln!(
-            "warning: couldn't store the links in {}: {e}",
-            db_path.display()
-        );
+    if let Some(w) = &run.warning {
+        eprintln!("warning: {w}");
     }
-    for l in &report.links {
+    let report = &run.report;
+    for (l, verdict) in report.links.iter().zip(&run.verdicts) {
         println!(
-            "{} and {}: {} of {} items had the same lowest price -> {}",
-            l.a,
-            l.b,
-            l.identical,
-            l.compared,
-            if l.remembered {
-                "one auction house (seen to match by an earlier sync)"
-            } else if l.same {
-                "one auction house"
-            } else if l.compared < sync::MIN_COMPARED {
-                "kept apart: too few items to tell (scan on both within an hour of each other, then sync)"
-            } else {
-                "kept apart"
-            }
+            "{} and {}: {} of {} items had the same lowest price -> {verdict}",
+            l.a, l.b, l.identical, l.compared
         );
     }
     for f in &report.files {

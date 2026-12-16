@@ -92,6 +92,11 @@ impl Portal {
 
     /// Has the game written `Midas.lua` since the data was loaded? `false` before the first load: there is
     /// nothing on screen to refresh yet. (The desktop app's watcher thread asks this every few seconds.)
+    /// The game folder and the archive this portal reads (the app's Sync box syncs the same files).
+    pub fn paths(&self) -> (&Path, &Path) {
+        (&self.wow, &self.archive_path)
+    }
+
     pub fn files_changed(&self) -> bool {
         let Some(snapshot) = &self.snapshot else {
             return false;

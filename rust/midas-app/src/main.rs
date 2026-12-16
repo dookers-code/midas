@@ -18,6 +18,7 @@ use midas_core::ledger::LedgerView;
 use midas_core::portal::{
     self, GroupsView, ItemView, ItemWeek, Logs, Portal, StateView, TimingView,
 };
+use midas_core::sync::{self, SyncRun};
 use midas_core::{archive, saved};
 // `Emitter` and `Manager` are traits: importing them is what makes `app.emit(...)` and `app.state()`
 // available as methods. (A trait's methods can only be called where the trait is in scope.)
@@ -183,6 +184,24 @@ async fn reload(portal: State<'_, Shared>) -> Result<StateView, String> {
     Ok(lock(&portal)?.reload().state(portal::now()))
 }
 
+/// The Sync box on the Scans page: what a price sync between the accounts would change (`write: false`), or
+/// do it (`write: true`, refused while the game runs). The same as `midas sync [--write]`.
+///
+/// A sync reads every account's Midas.lua, which takes a second or two. Holding the lock all that time
+/// would stall every other command, so this copies the two paths out and lets the guard go first.
+/// `to_path_buf()` makes an owned copy: the `&Path`s borrow from the `Portal`, and a borrow can't
+/// outlive the guard it came through.
+#[tauri::command]
+async fn sync_accounts(portal: State<'_, Shared>, write: bool) -> Result<SyncRun, String> {
+    let (wow, db) = {
+        let p = lock(&portal)?;
+        let (wow, db) = p.paths();
+        (wow.to_path_buf(), db.to_path_buf())
+    }; // the guard `p` ends here, at the end of the block: unlocked
+    sync::run_all(&wow, &db, portal::now() as i64, write)
+    // After a write the files have changed, so the watcher reloads them and tells the page within 2 seconds.
+}
+
 /// The event the page listens for: "the data changed, draw again".
 const DATA_CHANGED: &str = "data-changed";
 
@@ -249,6 +268,7 @@ fn main() {
             ledger,
             timing,
             item_week,
+            sync_accounts,
             reload
         ])
         // `generate_context!` is a macro that reads tauri.conf.json at compile time and bakes the

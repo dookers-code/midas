@@ -125,6 +125,21 @@ pub struct Link {
     pub remembered: bool,
 }
 
+impl Link {
+    /// What the link means, in words: `midas sync` prints it and the app's Sync box shows it.
+    pub fn verdict(&self) -> &'static str {
+        if self.remembered {
+            "one auction house (seen to match by an earlier sync)"
+        } else if self.same {
+            "one auction house"
+        } else if self.compared < MIN_COMPARED {
+            "kept apart: too few items to tell (scan on both within an hour of each other, then sync)"
+        } else {
+            "kept apart"
+        }
+    }
+}
+
 /// `"6933|1|Alliance"` -> `("6933", "1|Alliance")`.
 fn split_key(key: &str) -> (&str, &str) {
     key.split_once('|').unwrap_or((key, ""))
@@ -729,9 +744,18 @@ pub fn wow_running() -> bool {
     if !cfg!(windows) {
         return false;
     }
-    std::process::Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq Wow*", "/NH"])
-        .output()
+    let mut cmd = std::process::Command::new("tasklist");
+    cmd.args(["/FI", "IMAGENAME eq Wow*", "/NH"]);
+    // The desktop app has no console, so Windows would open one for `tasklist` and close it again: a
+    // black window flashing up. CREATE_NO_WINDOW stops that. `#[cfg(windows)]` compiles the block only
+    // on Windows, where the `CommandExt` trait (and its `creation_flags` method) exists.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.output()
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .to_lowercase()
@@ -762,6 +786,43 @@ pub fn remember_links(
         )?;
     }
     Ok(stored)
+}
+
+/// A sync as `midas sync` and the app's Sync box run it.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncRun {
+    pub report: SyncReport,
+    /// [`Link::verdict`] for each of `report.links`, in the same order.
+    pub verdicts: Vec<&'static str>,
+    /// The game is running: a write would be refused (and the page says so before you try).
+    pub game_running: bool,
+    /// Something that went wrong without stopping the sync (storing the links).
+    pub warning: Option<String>,
+}
+
+/// Find every account's `Midas.lua` under the game folder `wow`, sync them (writing only if `write`), and
+/// remember the links in the archive at `db`, so they hold next time even if the scans are far apart.
+pub fn run_all(wow: &Path, db: &Path, now: i64, write: bool) -> Result<SyncRun, String> {
+    let files = saved::saved_files(wow);
+    if files.len() < 2 {
+        return Err(format!(
+            "found {} Midas.lua file(s) under {}: a sync needs two accounts",
+            files.len(),
+            wow.display()
+        ));
+    }
+    let con = crate::archive::open(db).map_err(|e| format!("{}: {e}", db.display()))?;
+    let known = known_links(&con).unwrap_or_default();
+    let report = sync(&files, now, write, &known)?;
+    let warning = remember_links(&con, &report.links, now)
+        .err()
+        .map(|e| format!("couldn't store the links in {}: {e}", db.display()));
+    Ok(SyncRun {
+        verdicts: report.links.iter().map(Link::verdict).collect(),
+        game_running: wow_running(),
+        warning,
+        report,
+    })
 }
 
 #[cfg(test)]
@@ -1058,6 +1119,60 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `run_all`, as the app's Sync box and `midas sync` call it: it finds the files under the game folder,
+    /// needs two accounts, gives one verdict per link, and opens (creates) the archive for the links.
+    #[test]
+    fn run_all_finds_the_accounts() {
+        let dir = std::env::temp_dir().join(format!("midas-runall-test-{}", std::process::id()));
+        let wow = dir.join("game");
+        let db = dir.join("midas.sqlite");
+        let file = |acct: &str| {
+            wow.join("WTF")
+                .join("Account")
+                .join(acct)
+                .join("SavedVariables")
+                .join("Midas.lua")
+        };
+        let text = |m: i64| {
+            format!("MidasDB = {{ prices = {{ [\"6933|1|Alliance\"] = {{ [10] = {{ m = {m}, q = 5, t = 100, h = {{ {m} }}, ht = {{ 100 }} }} }} }} }}")
+        };
+        std::fs::create_dir_all(file("A#1").parent().unwrap()).unwrap();
+        std::fs::write(file("A#1"), text(100)).unwrap();
+        let err = run_all(&wow, &db, 1000, false).unwrap_err();
+        assert!(err.contains("found 1 Midas.lua"), "{err}");
+
+        std::fs::create_dir_all(file("A#2").parent().unwrap()).unwrap();
+        std::fs::write(file("A#2"), text(90)).unwrap();
+        let run = run_all(&wow, &db, 1000, false).unwrap();
+        assert!(!run.report.written);
+        assert_eq!(run.report.files.len(), 2);
+        assert_eq!(run.verdicts.len(), run.report.links.len());
+        assert!(run.warning.is_none(), "{:?}", run.warning);
+        assert!(db.exists(), "the archive is opened for the links");
+        assert_eq!(
+            std::fs::read_to_string(file("A#1")).unwrap(),
+            text(100),
+            "a dry run writes nothing"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn verdicts_in_words() {
+        let link = |compared, same, remembered| Link {
+            a: "a".into(),
+            b: "b".into(),
+            compared,
+            identical: 0,
+            same,
+            remembered,
+        };
+        assert!(link(10, true, true).verdict().contains("earlier sync"));
+        assert_eq!(link(200, true, false).verdict(), "one auction house");
+        assert!(link(10, false, false).verdict().contains("too few items"));
+        assert_eq!(link(200, false, false).verdict(), "kept apart");
     }
 
     #[test]
