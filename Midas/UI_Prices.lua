@@ -197,7 +197,7 @@ UI.RegisterPanel("prices", "Prices", function(f)
 
   panel.count = UI.Text(f, "", "GameFontHighlightSmall")
   panel.count:SetPoint("TOPRIGHT", -16, -46)
-  panel.count:SetWidth(250)
+  panel.count:SetWidth(240)   -- clear of the 430 px search box to its left
   panel.count:SetJustifyH("RIGHT")
 
   -- row 2: search box + syntax hint

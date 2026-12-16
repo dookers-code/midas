@@ -35,6 +35,7 @@ The game writes SavedVariables only on `/reload` or logout.
 ```bash
 luac5.1 -p Midas/*.lua && for t in tests/*.lua; do lua5.1 "$t" || break; done
 python3 tests/test_portal.py
+lua5.1 tools/layout_report.lua   # estimated overlaps per tab, from the smoke test's anchors
 ```
 Rust (Windows, from `rust/`): `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`.
 
