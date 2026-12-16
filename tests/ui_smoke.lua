@@ -820,7 +820,7 @@ do
     try("click Repost next", apn.repostBtn._scripts.OnClick, apn.repostBtn)
     local pp = ns.PostPanel
     check("Repost next opens the Post tab on that item", ns.UI.current == "post" and pp.sel and pp.sel.id == 11)
-    check("the Post tab shows it's waiting to be reposted", pp.title:GetText():find("to repost: 3", 1, true) ~= nil)
+    check("the Post tab shows it's waiting to be reposted", pp.repostInfo:GetText():find("To repost: 3", 1, true) ~= nil)
     check("the price box starts at the advised price", e and ns.Post.ParseMoney(pp.priceBox:GetText()) == e.price)
     check("items to repost come first in the bag list", pp.view[1] and pp.view[1].id == 11)
     -- a finished post of those 3 clears the entry
