@@ -52,6 +52,48 @@ function P.SuggestPrice(lowest, mv, undercut)
 end
 
 -- Auction house cut: 15% at the neutral AHs, 5% at faction AHs (Classic rules; an estimate).
+-- Should an auction of yours be cancelled and reposted? Cancelling forfeits its deposit and the item comes
+-- back by mail, so a small undercut on a cheap item isn't worth it; a price far above everyone else's is.
+-- a = { sold, mine (your price per item), qty, lowest (cheapest listing per item), mv (usual price),
+--       deposit (what reposting this quantity costs, nil if unknown), floor (your crafting break-even, or nil),
+--       undercut (copper under the lowest to list at) }
+-- Returns { verdict = "sold" | "lowest" | "wait" | "leave" | "repost" | "unknown", short = list text,
+--           text = the reasoning, price = what to repost at (repost only), gain = copper gained by repricing }
+P.MIN_REPOST_GAIN = 500   -- reprice only if the whole auction gets at least 5s cheaper: less isn't worth the bother
+P.DUMPED = 0.6            -- lowest under 60% of the usual price: someone is dumping
+
+function P.RepostAdvice(a)
+  local M = ns.Money
+  if a.sold then return { verdict = "sold", short = "sold", text = "Sold: the gold is in your mailbox." } end
+  local mine, qty, lowest, mv = a.mine or 0, math.max(1, a.qty or 1), a.lowest, a.mv
+  if not lowest or lowest <= 0 then
+    return { verdict = "unknown", short = "no data", text = "No current price for this item: scan, then check again." }
+  end
+  if mine <= lowest + 0.5 then
+    return { verdict = "lowest", short = "lowest", text = "Yours is the cheapest (or tied for it): leave it." }
+  end
+  if mv and mv > 0 and lowest < mv * P.DUMPED and mine <= mv * 1.1 then
+    return { verdict = "wait", short = "wait (dump)", text = ("Someone is selling far under the usual price (lowest %s, "
+      .. "usually %s). Once theirs are bought, yours are next: don't follow them down."):format(M(lowest), M(mv)) }
+  end
+  local price = P.SuggestPrice(lowest, mv, a.undercut)
+  if a.floor and price < a.floor then
+    return { verdict = "leave", short = "leave (break-even)", text = ("Matching the lowest (%s) would be under what it "
+      .. "costs you to craft (break-even %s): leave it, and craft something else meanwhile."):format(M(price), M(a.floor)) }
+  end
+  local gain = (mine - price) * qty
+  local cost = a.deposit or 0
+  if gain < P.MIN_REPOST_GAIN or gain <= cost then
+    return { verdict = "leave", short = "leave it", gain = gain, text = ("Undercut by %s each, %s in all%s: not worth "
+      .. "cancelling over. Leave it."):format(M(mine - lowest), M(gain),
+      a.deposit and (", and a repost costs a %s deposit"):format(M(a.deposit)) or "") }
+  end
+  return { verdict = "repost", short = "repost " .. M(price), price = price, gain = gain,
+    text = ("Undercut by %s each (lowest %s%s). Cancel it, collect the item from your mailbox, and repost at %s.%s"):format(
+      M(mine - lowest), M(lowest), mv and mv > 0 and (", usually " .. M(mv)) or "", M(price),
+      a.deposit and (" Cancelling loses its deposit (about %s)."):format(M(a.deposit)) or "") }
+end
+
 function P.AHCut(ahKey)
   local label = ns.AHLabel and ns.AHLabel(ahKey or "") or ""
   return label == "Neutral" and 0.15 or 0.05

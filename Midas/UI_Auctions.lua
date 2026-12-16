@@ -4,6 +4,12 @@ local UI = ns.UI
 -- Your own auctions with undercut status, and a Cancel button per row.
 -- Cancelling needs a real click each time (hardware-event protected), so there is no "cancel all".
 local panel = { data = {} }
+ns.AuctionsPanel = panel   -- for the smoke test
+
+-- Advice per auction (Post.RepostAdvice): what to do first goes at the top.
+local ORDER = { repost = 0, wait = 1, leave = 2, unknown = 3, lowest = 4, sold = 5 }
+local COLOR = { repost = "|cffff7744", wait = "|cffffd100", leave = "|cffaaaaaa", unknown = "|cff999999",
+  lowest = "|cff55ff55", sold = "|cff999999" }
 
 local function listOwned()
   local out = {}
@@ -11,23 +17,32 @@ local function listOwned()
   local owned = C_AuctionHouse.GetOwnedAuctions() or {}
   local key = ns.IsAHOpen() and ns.CurrentAHKey() or MidasDB.activeAH
   local db = key and MidasDB.prices and MidasDB.prices[key]
+  local listings = key and MidasDB.listings and MidasDB.listings[key]
+  local P = ns.Post
+  local dur = P.durations[ns.S("postDuration") or 3] or P.durations[#P.durations]
+  local guid = UnitGUID and UnitGUID("player")
   for _, a in ipairs(owned) do
     local id = a.itemKey and a.itemKey.itemID
+    -- buyoutAmount is per item while a commodity auction is up, but the total of the sale once sold (seen in game)
     local mine = a.buyoutAmount or 0
+    local qty = a.quantity or 1
     local rec = db and id and db[id]
-    local status, order
-    if a.status and a.status ~= 0 then
-      status, order = "|cff999999sold|r", 3
-    elseif not rec then
-      status, order = "|cff999999no price data|r", 2
-    elseif rec.m < mine then
-      status, order = ("|cffff5555undercut by %s|r"):format(ns.Money(mine - rec.m)), 0
-    else
-      status, order = "|cff55ff55lowest|r", 1
+    local sold = a.status ~= nil and a.status ~= 0
+    -- what reposting this many would cost (only commodities can be priced without the item in your bags)
+    local deposit
+    if not sold and id and C_AuctionHouse.CalculateCommodityDeposit then
+      local ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, id, dur.value, qty)
+      if ok and type(d) == "number" then deposit = d end
     end
+    local craft = (not sold and id and ns.Crafts and ns.Crafts.ForProduct) and ns.Crafts.ForProduct(guid, id, db, listings)
+    local advice = P.RepostAdvice({
+      sold = sold, mine = mine, qty = qty,
+      lowest = rec and (rec.q or 0) > 0 and rec.m or nil, mv = rec and ns.MarketValue(rec.h),
+      deposit = deposit, floor = craft and craft.floor, undercut = ns.S("undercut"),
+    })
     out[#out + 1] = {
-      auctionID = a.auctionID, id = id, link = a.itemLink, qty = a.quantity or 1,
-      price = mine, market = rec and rec.m, status = status, order = order,
+      auctionID = a.auctionID, id = id, link = a.itemLink, qty = qty,
+      price = mine, market = rec and rec.m, advice = advice, order = ORDER[advice.verdict] or 9,
       left = a.timeLeftSeconds or a.timeLeft,
     }
   end
@@ -42,9 +57,10 @@ local function refresh()
   if not panel.list then return end
   panel.data = listOwned()
   panel.list:SetData(panel.data, true)
-  local under = 0
-  for _, d in ipairs(panel.data) do if d.order == 0 then under = under + 1 end end
-  panel.summary:SetText(("%d auctions, %d undercut"):format(#panel.data, under))
+  local n = {}
+  for _, d in ipairs(panel.data) do n[d.advice.verdict] = (n[d.advice.verdict] or 0) + 1 end
+  panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffffd100%d waiting out a dump|r,  %d fine as they are,  %d sold"):format(
+    #panel.data, n.repost or 0, n.wait or 0, (n.leave or 0) + (n.lowest or 0), n.sold or 0))
   panel.info:SetShown(not ns.IsAHOpen())
 end
 
@@ -66,7 +82,7 @@ UI.RegisterPanel("auctions", "My auctions", function(f)
   panel.info:SetPoint("TOPRIGHT", -16, -14)
   panel.info:SetTextColor(1, 0.6, 0)
 
-  local heads = { { "Item", 14 }, { "Qty", 300 }, { "Your price", 350 }, { "Lowest seen", 450 }, { "Status", 550 } }
+  local heads = { { "Item", 14 }, { "Qty", 236 }, { "Your price", 284 }, { "Lowest now", 386 }, { "Advice  (hover for why)", 488 } }
   for _, h in ipairs(heads) do
     local fs = UI.Text(f, h[1], "GameFontNormal")
     fs:SetPoint("TOPLEFT", h[2], -42)
@@ -78,25 +94,37 @@ UI.RegisterPanel("auctions", "My auctions", function(f)
   panel.list = UI.List(area, {
     rowHeight = 22, rows = 26,
     build = function(row)
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 8, 0); row.name:SetWidth(280)
-      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 294, 0); row.qty:SetWidth(46)
-      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 344, 0); row.price:SetWidth(100)
-      row.market = UI.Text(row, "", "GameFontHighlight"); row.market:SetWordWrap(false); row.market:SetPoint("LEFT", 444, 0); row.market:SetWidth(100)
-      row.status = UI.Text(row, "", "GameFontHighlight"); row.status:SetPoint("LEFT", 544, 0); row.status:SetWidth(120)
-      row.cancel = UI.Button(row, "Cancel", 60, 18, function(self)
-        local r = self:GetParent()
-        if r.auctionID and ns.IsAHOpen() then C_AuctionHouse.CancelAuction(r.auctionID) end
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 8, 0); row.name:SetWidth(218)
+      row.name:SetWordWrap(false)
+      row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 230, 0); row.qty:SetWidth(44)
+      row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 278, 0); row.price:SetWidth(100)
+      row.market = UI.Text(row, "", "GameFontHighlight"); row.market:SetWordWrap(false); row.market:SetPoint("LEFT", 380, 0); row.market:SetWidth(100)
+      row.status = UI.Text(row, "", "GameFontHighlight"); row.status:SetPoint("LEFT", 482, 0); row.status:SetWidth(170)
+      row.status:SetWordWrap(false)
+      row.cancel = UI.Button(row, "Cancel", 60, 18, function()
+        if row.auctionID and ns.IsAHOpen() then C_AuctionHouse.CancelAuction(row.auctionID) end   -- protected: first
       end)
       row.cancel:SetPoint("RIGHT", -6, 0)
+      -- hover: the reasoning behind the advice
+      row:SetScript("OnEnter", function(self)
+        local d = self.data
+        if not d then return end
+        GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
+        GameTooltip:AddLine(ns.ItemName(d.id or 0) or "Auction", 1, 0.82, 0)
+        GameTooltip:AddLine(d.advice.text, 1, 1, 1, true)
+        GameTooltip:Show()
+      end)
+      row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end,
     update = function(row, d)
+      row.data = d
       row.auctionID = d.auctionID
       row.name:SetText(d.link or ns.ItemName(d.id or 0) or ("item:" .. tostring(d.id)))
       row.qty:SetText(tostring(d.qty))
-      row.price:SetText(ns.Money(d.price))
+      row.price:SetText(d.advice.verdict == "sold" and "|cff999999sold|r" or ns.Money(d.price))
       row.market:SetText(d.market and ns.Money(d.market) or "?")
-      row.status:SetText(d.status)
-      row.cancel:SetEnabled(d.order ~= 3 and ns.IsAHOpen())
+      row.status:SetText((COLOR[d.advice.verdict] or "") .. d.advice.short .. "|r")
+      row.cancel:SetEnabled(d.advice.verdict ~= "sold" and ns.IsAHOpen())
     end,
   })
 end, function() query(); refresh() end)

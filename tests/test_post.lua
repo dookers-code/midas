@@ -254,5 +254,34 @@ fire("AUCTION_HOUSE_CLOSED")
 check("closing the AH resets a pending post", P.state.step == "idle")
 check("post log is kept", MidasDB.postLog and #MidasDB.postLog > 5)
 
+-- Repost advice: should an undercut auction be cancelled and reposted? (amounts in copper)
+local A = P.RepostAdvice
+check("sold auctions just say so", A({ sold = true, mine = 100, lowest = 50 }).verdict == "sold")
+check("no price data: unknown", A({ mine = 100 }).verdict == "unknown")
+check("cheapest or tied: lowest", A({ mine = 2097, lowest = 2097, mv = 2173, qty = 4 }).verdict == "lowest")
+-- your auctions on 2026-12-14:
+local plague = A({ mine = 2140, lowest = 2097, mv = 2173, qty = 4, undercut = 1, deposit = 40 })
+check("Plaguebloom 4 at 21.40s vs 20.97s: 1.76s in all, leave it", plague.verdict == "leave" and plague.gain == 176)
+check("Fel-Tainted Flesh 3 at 30s vs 29s: leave it", A({ mine = 3000, lowest = 2900, mv = 1244, qty = 3, undercut = 1 }).verdict == "leave")
+local poultice = A({ mine = 12400, lowest = 10000, mv = 22592, qty = 15, undercut = 1 })
+check("Powerful Poultice: someone dumps at under half the usual price, wait", poultice.verdict == "wait"
+  and poultice.text:find("don't follow them down", 1, true) ~= nil)
+local helm = A({ mine = 22500, lowest = 10585, mv = 11142, qty = 1, undercut = 1, deposit = 300 })
+check("Heavy Lamellar Helm at twice the lowest: repost just under it", helm.verdict == "repost" and helm.price == 10584
+  and helm.short == "repost 10584c")
+check("the repost text says how: cancel, collect from the mailbox, repost, and the deposit lost",
+  helm.text:find("collect the item from your mailbox", 1, true) ~= nil and helm.text:find("300c", 1, true) ~= nil)
+check("Painbringer at 24.48g vs 5g: repost", A({ mine = 244800, lowest = 50000, mv = 51527, qty = 1, undercut = 1 }).verdict == "repost")
+-- the deposit decides close calls
+check("a gain bigger than 5s but not bigger than the deposit: leave", A({ mine = 2000, lowest = 1000, qty = 1, undercut = 0,
+  deposit = 1500 }).verdict == "leave")
+check("the same gain with a small deposit: repost", A({ mine = 2000, lowest = 1000, qty = 1, undercut = 0, deposit = 10 }).verdict == "repost")
+-- never undercut below your crafting break-even
+local belowFloor = A({ mine = 9000, lowest = 7000, mv = 8500, qty = 20, undercut = 1, floor = 7900 })
+check("matching the lowest would be under your break-even: leave", belowFloor.verdict == "leave"
+  and belowFloor.text:find("break-even", 1, true) ~= nil)
+check("a dump is only 'wait' if your price isn't far above the usual one", A({ mine = 50000, lowest = 1000, mv = 5000,
+  qty = 1, undercut = 1 }).verdict == "repost")
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
