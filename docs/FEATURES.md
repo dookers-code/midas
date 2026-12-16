@@ -75,7 +75,8 @@ yet seen working in the client. **Idea** = not built.
 |---|---|---|
 | Records Midas's **buys** (on the game's purchase success; single items marked *unsure*), **posts** (once the items left the bags, with deposit) and **cancels** (once confirmed) in `MidasDB.ledger[guid]` | Buy and post **Verified** 2026-12-15 (Wooker: bought 1 Charred Wolf Meat for 5c, posted it at 4c with a 1c deposit); cancel Simulated | Purchases made in Blizzard's own AH window are not recorded (their "Auction won" mails could be: see CLIENT-NOTES "Mail") |
 | **Sales** from the mailbox: each "auction successful" mail's invoice (item, count, buyout, AH cut, deposit back, what the mail pays), dated by when it was sent; the same mail read again isn't counted twice, an identical later sale is | Simulated (waiting for a real sale mail) | Confirmed in game: `GetInboxInvoiceInfo` exists and AH mail lasts 30 days. A buyer invoice had buyout = 1 (a flag), so the amount is the larger of bid and buyout. Item IDs come from the name cache |
-| Still to do: the desktop app imports the ledger into SQLite with a ledger page (step 2); crafting cost from what was really paid (step 3) | Idea | |
+| Desktop app: every entry archived in `midas.sqlite` (table `ledger`), so the history outlives the addon's 5000-entry cap; a **Ledger** page with spent / deposits / received / net tiles, money per day and per item, and the newest 200 entries (step 2) | Simulated | Checked on the real files (Wooker's buy and post archived and shown). Net is money in minus money out: items still held count as spent |
+| Still to do: crafting cost from what was really paid (step 3) | Idea | |
 
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
@@ -99,8 +100,8 @@ Roughly in the order they would be most useful. None of these are built.
 2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
    group and post it item by item with one click each.
 3. **Character portal** (below). The market-data half exists (the app and `tools/portal.py`); the addon's snapshot
-   module is verified in game (step 6a) and the app's Characters page is built (step 6b, #18). Later: ledger and
-   crafting pages.
+   module is verified in game (step 6a) and the app's Characters page is built (step 6b, #18), as is the Ledger page
+   (step 7, #19). Later: crafting pages.
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
    Step 1 (recording in the addon) is built; buys and posts verified in game, sales wait for a real sale mail.
 5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);

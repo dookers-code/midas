@@ -418,3 +418,55 @@ valuable holdings when empty.
    samples that come before the first non-zero one, and a test for it. Is that rule safe for a brand-new
    character, or one that really spent everything?
 4. Make `where_is` also match item IDs given as `item:2447`. Add a test first, watch it fail, then make it pass.
+
+### Lesson 7: `as` casts, `INSERT OR IGNORE`, scopes that end a borrow, `serde(flatten)` (PR: ledger page)
+Read `midas-core/src/ledger.rs` top to bottom, then `LedgerEntry` in `saved.rs` and the two `ledger::` calls in
+`load` (`data.rs`).
+
+- **Renaming fields for serde.** The addon saves short keys (`k`, `q`, `tot`) to keep `Midas.lua` small.
+  `#[serde(rename = "q")] pub qty` reads the short key into a readable field name. Going out to the page,
+  `EntryFields` uses the long names, and `#[serde(flatten)]` puts its fields directly into `EntryView`'s JSON,
+  next to `char`, instead of nesting them under an `entry` key.
+- **`u64` meets SQLite.** SQLite's whole numbers are signed 64-bit, and rusqlite refuses a `u64` (one above
+  `i64::MAX` wouldn't fit). The fix is two small functions, `sql` and `copper`, that convert with `as`. `as`
+  never fails: it wraps or cuts silently. That's fine for copper amounts, which come nowhere near the limit,
+  but it's why `as` stays in two small, commented places instead of being scattered around.
+- **Signed where it can go negative.** `Flow::net` is `i64`, because you can spend more than you receive.
+  Subtracting two `u64`s that would go below zero panics in a debug build. `saturating_sub` stops at 0
+  instead, which suits "amount minus cut", where the result can't really be negative.
+- **`INSERT OR IGNORE` and a primary key do the deduplication.** `key()` builds one text per entry. The
+  database refuses a second row with the same key, `OR IGNORE` turns that refusal into "skip", and `execute`
+  returns how many rows it changed (0 or 1), so `added += ...` counts only new ones. Running it twice adds
+  nothing, which the first test checks.
+- **A block to end a borrow.** In `archive`, the prepared statement borrows the transaction `tx`.
+  `tx.commit()` takes `tx` by value (it's used up), which the compiler refuses while something still borrows
+  it. The extra `{ ... }` around the statement ends the borrow before `commit`.
+- **`HashSet::insert` answers a question.** It returns `false` when the value was already there, so
+  `if seen.insert(key) { list.push(e) }` adds each entry once in a single step (`combine`).
+- **Struct update syntax in tests.** `LedgerEntry { cut: Some(50), ..e(300, "sale", ...) }` takes every field
+  from the value after `..` except the ones written out. It keeps the test data short.
+- **An old database without the table.** The example opens `midas.sqlite` read-only, so it can't create the
+  new table. `load` asks `sqlite_master` (SQLite's list of its own tables) first and returns an empty ledger
+  instead of an error.
+
+**Checked:** `portal_json -- ledger` and the app on the real files show Wooker's buy (5c) and post (1c deposit),
+net −6c. After one app start, both rows are in `midas.sqlite`. The page was
+checked in a browser with a stand-in for Tauri, using sample data with sales and an item Midas didn't know.
+
+```powershell
+cargo run -p midas-core --example portal_json -- ledger
+cargo run -p midas-app
+```
+
+**What you should see:** a Ledger tab. It has tiles for spent, deposits, received and net, then tables by day,
+by item, and the 200 newest entries. Losses show in red with a minus sign.
+
+**Try it yourself**
+1. Remove the `{` and `}` around the prepared statement in `archive` and read the error. Which line does it say
+   still borrows `tx`?
+2. Change `net` in `Flow` to `u64` and `self.net` to `self.received - self.spent - self.deposits`. It compiles.
+   Run `cargo test money_in_and_out` and read the panic: what does "attempt to subtract with overflow" mean?
+   Then undo it.
+3. Add `cancelled: u64` (items cancelled) to `Flow` and show it in the By item table.
+4. Write a test that two characters' identical buys at the same second are both kept. Which part of `key()`
+   makes that work?

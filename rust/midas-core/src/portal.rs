@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::chars::{self, CharsView, WhereRow};
 use crate::data::{self, ArchiveMode, Data, LoadReport, ScanInfo, SearchResult, SortKey};
+use crate::ledger::{self, LedgerView};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::Row;
 use crate::saved::{self, Group, GroupEntry, ItemId, LastScan};
@@ -333,6 +334,18 @@ impl Snapshot {
     /// "Where is it?" across characters, most valuable first (`/api/holdings`, desktop app only).
     pub fn holdings(&self, q: &str, limit: usize) -> Vec<WhereRow> {
         chars::where_is(&self.data, q, limit.clamp(1, MAX_LIMIT))
+    }
+
+    /// The ledger: every entry newest first, money in and out per item, and the totals (desktop app only).
+    pub fn ledger(&self) -> LedgerView {
+        let char_names = self
+            .data
+            .db
+            .chars
+            .iter()
+            .map(|(guid, c)| (guid.clone(), c.name.clone()))
+            .collect();
+        ledger::view(&self.data.db.ledger, &self.data.db.names, &char_names)
     }
 
     /// Every scan, newest first (`/api/scans`).

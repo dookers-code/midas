@@ -76,6 +76,10 @@ split one AH into several price tables).
 ### SQLite (`midas.sqlite`, created by `tools/ingest.py`)
 - `scans(id, time, realm, rows, ctx, mode)` with `UNIQUE(time, realm)`; `realm` is the AH key, `ctx` the JSON context.
 - `prices(scan_id, item_id, min_buyout, quantity, num_auctions)` with primary key `(scan_id, item_id)`.
+- `ledger(key, guid, t, kind, item_id, name, qty, unit, total, deposit, cut, net, duration, ah, unsure)`, written
+  only by the desktop app (`midas-core/src/ledger.rs`): one row per `MidasDB.ledger` entry. `key` (GUID, time,
+  kind, item, name, count, total) is the primary key, so loading the same file again adds nothing. Money is in
+  copper. The app reads every row back and adds the file's newer entries.
 - Ingest skips scans whose timestamp already exists, so it is safe to run repeatedly. It normalises older scans'
   server id to the real one.
 

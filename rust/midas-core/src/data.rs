@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::archive::{self, ArchiveInfo};
+use crate::ledger;
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::{self, Row};
 use crate::saved::{self, Group, GroupEntry, ItemId, MidasDb, Scan};
@@ -166,6 +167,8 @@ pub fn merge(dbs: Vec<MidasDb>) -> MidasDb {
                 out.chars.insert(guid, rec);
             }
         }
+        // Ledger entries are per character too; `combine` keeps each entry once if a GUID shows up twice.
+        ledger::combine(&mut out.ledger, db.ledger);
     }
     out
 }
@@ -275,6 +278,7 @@ pub fn load(
         ArchiveMode::ReadOnly => archive::open_read_only(archive_path),
     };
     let mut history = History::default();
+    let mut archived_ledger = HashMap::new();
     match opened {
         Ok(Some(mut con)) => {
             if mode == ArchiveMode::AddNewScans {
@@ -284,6 +288,22 @@ pub fn load(
                         Err(e) => report.warnings.push(format!("archiving failed: {e}")),
                     }
                 }
+            }
+            // The ledger goes the same way: archive what is new, then read every entry back (below).
+            if mode == ArchiveMode::AddNewScans {
+                for db in &dbs {
+                    if let Err(e) = ledger::archive(&mut con, db) {
+                        report
+                            .warnings
+                            .push(format!("archiving the ledger failed: {e}"));
+                    }
+                }
+            }
+            match ledger::load(&con) {
+                Ok(l) => archived_ledger = l,
+                Err(e) => report
+                    .warnings
+                    .push(format!("reading the ledger archive failed: {e}")),
             }
             if let Err(e) = archive::load_history(&con, &mut history) {
                 report
@@ -308,7 +328,10 @@ pub fn load(
         }
     }
     history.sort();
-    (Data::new(merge(dbs), history, now), report)
+    let mut db = merge(dbs);
+    // Entries the addon has since dropped (past its cap) come back from the archive.
+    ledger::combine(&mut db.ledger, archived_ledger);
+    (Data::new(db, history, now), report)
 }
 
 /// The loaded data, ready to search.
@@ -699,5 +722,52 @@ mod tests {
             .or_default()
             .insert(1, rec(200.0, vec![], vec![], 20));
         assert_eq!(merge(vec![a, b]).prices[AH][&1].min, 200.0);
+    }
+
+    /// A real file and a real archive, in a folder of their own under the system's temp folder.
+    #[test]
+    fn load_keeps_ledger_entries_the_file_has_dropped() {
+        let dir = std::env::temp_dir().join(format!("midas-ledger-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Midas.lua");
+        let archive_path = dir.join("midas.sqlite");
+        let entry = |t: i64| {
+            format!("{{ [\"k\"] = \"buy\", [\"id\"] = 10, [\"q\"] = 1, [\"tot\"] = 5, [\"t\"] = {t} }},")
+        };
+        let write = |entries: &[i64]| {
+            let list: String = entries.iter().map(|&t| entry(t)).collect();
+            std::fs::write(
+                &file,
+                format!("MidasDB = {{ [\"ledger\"] = {{ [\"G1\"] = {{ {list} }} }} }}"),
+            )
+            .unwrap();
+        };
+
+        write(&[100, 200]);
+        let (data, report) = load(
+            std::slice::from_ref(&file),
+            &archive_path,
+            ArchiveMode::AddNewScans,
+            1000,
+        );
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert_eq!(data.db.ledger["G1"].len(), 2);
+
+        // The addon's cap dropped the first entry and a new one came in.
+        write(&[200, 300]);
+        let (data, _) = load(
+            std::slice::from_ref(&file),
+            &archive_path,
+            ArchiveMode::AddNewScans,
+            1000,
+        );
+        let times: Vec<i64> = data.db.ledger["G1"].iter().map(|e| e.t).collect();
+        // Clean up before asserting, so a failure doesn't leave the folder behind.
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            times,
+            vec![100, 200, 300],
+            "the archived entry comes back, each entry once"
+        );
     }
 }
