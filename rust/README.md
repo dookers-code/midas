@@ -346,12 +346,15 @@ Read `fn watch` and the `setup` call in `midas-app/src/main.rs`, then `Portal::f
 waiting in Midas.lua (13 of 13 archived, `addedOnLoad: 1`). Touching the copy of Midas.lua made the page receive
 one `data-changed` event within the 2-second poll. The data reloaded and nothing was archived twice.
 
-Build the installer (once: `cargo install tauri-cli --version "^2" --locked`, which takes a few minutes):
+Install or update the app (once first: `cargo install tauri-cli --version "^2" --locked`, which takes a few
+minutes). From the repo root:
 ```powershell
-cd midas-app
-cargo tauri build
+powershell -ExecutionPolicy Bypass -File tools\install-app.ps1 -Launch
 ```
-The `.msi` lands in `rust\target\release\bundle\msi\`. Install it and Midas is in the Start menu.
+It builds the release app, closes Midas if it's running, and runs the installer silently. The installer is NSIS
+for this Windows user only (`bundle.windows.nsis.installMode: "currentUser"` in `tauri.conf.json`), so there's no
+admin prompt, and each run replaces the old copy in place. Run it again after each merge that changes the app.
+`-SkipBuild` reinstalls the last build. The installer itself lands in `rust\target\release\bundle\nsis\`.
 
 **What you should see:** leave the app open, `/reload` in game, and within a couple of seconds the page redraws
 on its own with "read just now". After a scan, the Scans page shows the new scan as archived.

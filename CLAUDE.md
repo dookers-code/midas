@@ -28,6 +28,9 @@ tools that read its saved data. A solo project used every day in the real game.
 
 Deploy (copy `Midas/` into the game's AddOns folder) from either side: `tools/deploy.sh` (bash + rsync) in WSL, or
 `powershell -ExecutionPolicy Bypass -File tools\deploy.ps1` (robocopy) on Windows; both copy the clone they live in.
+Install or update the desktop app: `powershell -ExecutionPolicy Bypass -File tools\install-app.ps1 -Launch`
+(builds, then installs for this user). Run it in the user's own terminal, not from Claude's shell: the
+installer writes to `%LOCALAPPDATA%`, which Claude's shell sees only as a private copy.
 The Lua tests still need `lua5.1`, which is installed in WSL: run them there against `/mnt/f/WoW Stuff/midas`.
 The game writes SavedVariables only on `/reload` or logout.
 
