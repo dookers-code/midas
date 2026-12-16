@@ -674,3 +674,29 @@ running the check again says "Nothing to sync".
 2. Drop the block: take the lock with `let p = lock(&portal)?;`, then `let (wow, db) = p.paths();`, and pass those
    to `sync::run_all` directly. It compiles (no `to_path_buf` needed now). Why is it worse anyway?
 3. Remove `#[cfg(windows)]` from the block in `wow_running` and imagine building on Linux: which line would fail?
+
+### Lesson 13: `Option`s in iterators, `matches!`, slices (PR: market value from the last week)
+
+Market value now looks only at the week before an item's newest sample: `prices::recent_samples`, then the usual
+`market_value`. The addon (`ns.RecentSamples`) and the Python portal (`recent_samples`) do the same, and the three
+were checked to give the same value for all 7,755 items of a real `Midas.lua`.
+
+- **`flatten` on `Option`s.** `times.iter().flatten()` walks a list of `Option<i64>` and skips the `None`s, because
+  an `Option` is itself something you can iterate: zero items or one. `.max()` then gives the newest time,
+  as an `Option` again, since an empty list has no maximum.
+- **`let ... else` once more.** `let Some(newest) = ... else { return samples.to_vec(); };` covers "no times at all"
+  in one line, before the real work.
+- **`matches!` with a guard.** `matches!(t, Some(t) if *t >= newest - MV_WINDOW)` is a `match` that answers yes
+  or no: does `t` have this shape, and does the condition after `if` hold?
+- **Slices.** `samples[samples.len().saturating_sub(3)..]` is "the last 3, or all of them if there are fewer".
+  `saturating_sub` stops at 0 instead of wrapping around: `usize` can't go below zero, and `2 - 3` would panic
+  in a debug build.
+- **A method instead of a free function.** The callers used to write `market_value(&rec.history)`. Now they write
+  `rec.market_value()`, because the method needs both `history` and `history_times` and the record has both. That
+  is the case for `impl PriceRec`: the data and what you do with it stay together.
+
+**Try it yourself**
+1. Change `MV_WINDOW` to 3 days and run `cargo test prices`. Which assertion fails, and what's the new value?
+2. Write `recent_samples` without `flatten`, using a `for` loop and a `let mut newest: Option<i64> = None`.
+   Which do you find easier to read?
+3. What would `samples[samples.len() - 3..]` do with two samples? Try it in a test with `#[should_panic]`.

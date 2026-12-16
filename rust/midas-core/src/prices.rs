@@ -43,6 +43,33 @@ pub fn median(values: &[f64]) -> Option<f64> {
     Some(mid)
 }
 
+/// Market value looks at the week before an item's newest sample (`ns.MV_WINDOW`): 14 samples 6 hours apart can
+/// reach back weeks, and a price that crashed kept its old value for days.
+pub const MV_WINDOW: i64 = 7 * 86400;
+/// With fewer recent samples than this, the newest this many are used instead.
+pub const MV_MIN_RECENT: usize = 3;
+
+/// The samples market value is taken from (`ns.RecentSamples`, `recent_samples` in portal.py): those within
+/// [`MV_WINDOW`] of the newest sample's time, or the newest [`MV_MIN_RECENT`] when fewer are. `times[i]` is
+/// the time of `samples[i]`; a `None` counts as old, and with no times at all every sample is used.
+pub fn recent_samples(samples: &[f64], times: &[Option<i64>]) -> Vec<f64> {
+    // `.flatten()` on an iterator of `Option`s skips the `None`s and unwraps the rest.
+    let Some(newest) = times.iter().take(samples.len()).flatten().max().copied() else {
+        return samples.to_vec();
+    };
+    let keep: Vec<f64> = samples
+        .iter()
+        .zip(times)
+        .filter(|(_, t)| matches!(t, Some(t) if *t >= newest - MV_WINDOW))
+        .map(|(&v, _)| v)
+        .collect();
+    if keep.len() >= MV_MIN_RECENT {
+        keep
+    } else {
+        samples[samples.len().saturating_sub(MV_MIN_RECENT)..].to_vec()
+    }
+}
+
 /// The average of the samples within a factor of two of their median (`ns.MarketValue`).
 /// With fewer than three samples it is the plain average. `None` when there are no samples.
 pub fn market_value(samples: &[f64]) -> Option<f64> {
@@ -170,6 +197,51 @@ mod tests {
             market_value(&[100.0, 110.0, 90.0, 1000.0]),
             Some(100.0),
             "mv outlier"
+        );
+    }
+
+    /// The same cases as tests/test_search.lua and test_portal.py.
+    #[test]
+    fn market_value_looks_at_the_last_week() {
+        const D: f64 = 86400.0;
+        let h = [
+            7712.0, 7375.0, 7232.0, 6015.0, 4698.0, 7097.0, 5500.0, 8999.0, 195.0, 1500.0, 1000.0,
+            45.0, 45.0, 40.0,
+        ];
+        let days = [
+            1.0, 2.0, 2.3, 4.0, 5.0, 6.0, 7.0, 9.0, 13.0, 15.0, 15.2, 16.0, 16.3, 17.0,
+        ];
+        let t: Vec<Option<i64>> = days.iter().map(|d| Some((d * D) as i64)).collect();
+        assert_eq!(
+            recent_samples(&h, &t).len(),
+            6,
+            "the week before the newest"
+        );
+        assert_eq!(
+            market_value(&recent_samples(&h, &t)),
+            Some(195.0),
+            "a crash"
+        );
+        assert_eq!(
+            recent_samples(&h, &[]),
+            h.to_vec(),
+            "no times: every sample"
+        );
+        let d = |n: i64| Some(n * 86400);
+        assert_eq!(
+            recent_samples(&[10.0, 20.0, 30.0, 40.0], &[d(1), d(2), d(3), d(30)]),
+            vec![20.0, 30.0, 40.0],
+            "fewer than 3 in the week: the newest 3"
+        );
+        assert_eq!(
+            recent_samples(&[10.0, 20.0, 30.0, 40.0], &[None, None, None, d(30)]),
+            vec![20.0, 30.0, 40.0],
+            "no time counts as old"
+        );
+        assert_eq!(
+            recent_samples(&[1.0, 2.0, 3.0, 4.0], &[d(0), d(7), d(8), d(14)]),
+            vec![2.0, 3.0, 4.0],
+            "the edge of the window counts"
         );
     }
 

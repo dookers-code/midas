@@ -38,7 +38,7 @@ local function listOwned()
     local craft = (not sold and id and ns.Crafts and ns.Crafts.ForProduct) and ns.Crafts.ForProduct(guid, id, db, listings)
     local advice = P.RepostAdvice({
       sold = sold, mine = mine, qty = qty,
-      lowest = rec and (rec.q or 0) > 0 and rec.m or nil, mv = rec and ns.MarketValue(rec.h),
+      lowest = rec and (rec.q or 0) > 0 and rec.m or nil, mv = rec and ns.MarketValue(rec.h, rec.ht),
       deposit = deposit, floor = craft and craft.floor, undercut = ns.S("undercut"),
     })
     out[#out + 1] = {

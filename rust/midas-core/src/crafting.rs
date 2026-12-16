@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::chars;
 use crate::data::Data;
 use crate::ledger::{self, Paid};
-use crate::prices::market_value;
+
 use crate::saved::{CharRecipes, ItemId, Listing, PriceRec, Recipe, VendorPrice};
 
 /// The auction house keeps 5% of a sale.
@@ -58,9 +58,7 @@ impl Prices<'_> {
     /// Also the price record, for the listed count and scan time.
     fn value(&self, id: ItemId) -> Option<(f64, &PriceRec)> {
         let rec = self.db?.get(&id)?;
-        let v = market_value(&rec.history)
-            .filter(|&v| v > 0.0)
-            .unwrap_or(rec.min);
+        let v = rec.market_value().filter(|&v| v > 0.0).unwrap_or(rec.min);
         (v > 0.0).then_some((v, rec))
     }
 

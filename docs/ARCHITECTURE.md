@@ -44,7 +44,8 @@ looked up on `ns` at call time, so only top-level code (registering panels, hook
 | Key | Shape | Purpose |
 |---|---|---|
 | `prices[ahKey][itemID]` | `{ m, q, t, st, h = {…}, ht = {…} }` | `m` latest lowest unit price, `q` quantity, `t` last seen, `h` recent price samples (oldest first, max 14, ≥6 h apart), `ht` the time of each sample, `st` time of the newest sample |
-| `bargains[ahKey]` | `{ t, mode, pct, list = { { id, p, mv, q, off }… } }` | The last scan's bargains (`Prices.lua` `ns.FindBargains`, called in `Scanner.lua` before the prices update): lowest `p` at least `pct`% under market value `mv`; `off` = share under. Replaced by each scan |
+| `quality[itemID]` | number | Item quality (0 grey, 1 white, 2 green, ...): from each full scan's `GetReplicateItemInfo` (4th value), else `C_Item.GetItemInfo` once cached (`ns.ItemQuality`). Used to keep grey items out of the bargain list |
+| `bargains[ahKey]` | `{ t, mode, pct, list = { { id, p, mv, lately, q, off }… } }` | The last scan's bargains (`Prices.lua` `ns.FindBargains`, called in `Scanner.lua` before the prices update): lowest `p` at least `pct`% under market value `mv`; `off` = share under. Replaced by each scan |
 | `depth[ahKey]` | `{ t, items = { [itemID] = { e1, e5, e20, e100 } } }` | From the last full scan: the average unit price of the cheapest 1 / 5 / 20 / 100 (0 = not that many listed). Only items with 5+ listed. Replaced by each full scan (`Prices.lua` `ns.DepthOf`, `ns.BuyEach`) |
 | `listings[ahKey][itemID]` | `{ t, k, l = {{p,q,o,a}…} }` | Latest live listings (top 15): price, quantity, owner, auction id; `k` = `"commodity"` or `"item"`. Pruned after 3 days |
 | `scans[]` | `{ time, realm, ctx, rows, mode, items[itemID] = {min,qty,n} }` | Recent scan snapshots (last 12) waiting to be ingested. `mode` = `full`, `quick`, `live-*` |
@@ -147,7 +148,11 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
 
 ### Prices, market value, trend
 `UpdatePrices` keeps at most one sample per 6 hours (a rescan inside that window refreshes the latest sample).
-`MarketValue(h)` averages the samples within a factor of two of their median. `Trend(rec, days)` compares the latest
+`MarketValue(h, ht)` averages the samples within a factor of two of their median, taking only the samples from the
+7 days before the item's newest sample (`RecentSamples`; the newest 3 when fewer are recent; a sample without a time
+counts as old; with no times at all, every sample). Without the week, 14 samples 6 hours apart could reach back weeks
+and a crashed price kept its old value for days. `portal.py` (`recent_samples`) and `prices.rs` (`recent_samples`,
+`PriceRec::market_value`) follow the same rule, checked to agree on all 7,755 items of a real file. `Trend(rec, days)` compares the latest
 price with the oldest *timestamped* sample inside the window (needs two samples ≥ 6 h apart).
 
 ### Search language (`Search.lua`)

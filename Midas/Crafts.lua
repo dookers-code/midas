@@ -175,7 +175,7 @@ end
 function R.ItemValue(db, id)
   local rec = db and id and db[id]
   if not rec then return nil end
-  local v = ns.MarketValue(rec.h)
+  local v = ns.MarketValue(rec.h, rec.ht)
   if not v or v <= 0 then v = rec.m end
   if not v or v <= 0 then return nil end
   return v, rec

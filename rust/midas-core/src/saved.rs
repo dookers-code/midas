@@ -273,6 +273,27 @@ pub struct PriceRec {
     pub sample_time: Option<i64>,
 }
 
+impl PriceRec {
+    /// Each sample's time, lined up with `history`. Files written before per-sample times existed have none
+    /// (all `None`); a shorter list is lined up with the newest samples, which is where the addon puts the
+    /// one time it knew (`st`).
+    pub fn sample_times(&self) -> Vec<Option<i64>> {
+        let n = self.history.len();
+        let have = self.history_times.len().min(n);
+        let mut out = vec![None; n - have];
+        out.extend(self.history_times[..have].iter().map(|&t| Some(t)));
+        out
+    }
+
+    /// Market value from the last week of samples (`ns.MarketValue(rec.h, rec.ht)`).
+    pub fn market_value(&self) -> Option<f64> {
+        crate::prices::market_value(&crate::prices::recent_samples(
+            &self.history,
+            &self.sample_times(),
+        ))
+    }
+}
+
 /// The saved listing ladder for one item (cheapest first). Seller names (`o`) are left out on
 /// purpose: serde simply never reads them, as the tooltip and portal never show them.
 #[derive(Debug, Default, Clone, Deserialize)]

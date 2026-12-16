@@ -33,8 +33,23 @@ def median(v):
     if n == 0: return None
     return c[n // 2] if n % 2 else (c[n // 2 - 1] + c[n // 2]) / 2
 
-def market_value(h):
-    """Average of the samples within a factor of two of their median (ns.MarketValue)."""
+MV_WINDOW = 7 * 86400   # market value looks at the week before the newest sample (ns.MV_WINDOW)
+MV_MIN_RECENT = 3
+
+def recent_samples(h, ht):
+    """The samples market value is taken from (ns.RecentSamples): those within a week of the newest sample's time;
+    the newest 3 when fewer than 3 are. A sample without a time counts as old; no times at all: every sample."""
+    times = [ht[i] if ht and i < len(ht) else None for i in range(len(h))]
+    timed = [t for t in times if t is not None]
+    if not timed: return h
+    newest = max(timed)
+    keep = [x for x, t in zip(h, times) if t is not None and t >= newest - MV_WINDOW]
+    return keep if len(keep) >= MV_MIN_RECENT else h[-MV_MIN_RECENT:]
+
+def market_value(h, ht=None):
+    """Average of the samples within a factor of two of their median (ns.MarketValue). With `ht` (the samples'
+    times), only the recent ones: see recent_samples."""
+    if ht: h = recent_samples(h, ht)
     h = [x for x in h if x is not None]
     if not h: return None
     if len(h) < 3: return sum(h) / len(h)
@@ -239,7 +254,7 @@ class Data:
             for iid, rec in db.items():
                 pts = self.item_points(key, iid)
                 rows.append({"id": iid, "name": names.get(iid), "m": rec.get("m") or 0,
-                             "mv": market_value(seq(rec.get("h"))) or 0, "q": rec.get("q") or 0,
+                             "mv": market_value(seq(rec.get("h")), seq(rec.get("ht"))) or 0, "q": rec.get("q") or 0,
                              "t": rec.get("t") or 0, "trend": trend(pts, rec.get("m"), now)})
             self.rows[key] = rows
 
@@ -313,7 +328,7 @@ class Data:
             pts = self.item_points(key, iid)
             out["ahs"].append({
                 "key": key, "label": ah_label(key),
-                "m": rec and rec.get("m"), "mv": rec and market_value(seq(rec.get("h"))), "q": rec and rec.get("q"),
+                "m": rec and rec.get("m"), "mv": rec and market_value(seq(rec.get("h")), seq(rec.get("ht"))), "q": rec and rec.get("q"),
                 "t": rec and rec.get("t"), "trend": trend(pts, rec and rec.get("m"), now),
                 "points": [{"t": t, "p": p} for t, p in pts],
                 "scans": [{"t": t, "p": p, "q": q, "n": n, "mode": mode} for t, p, q, n, mode in hist],

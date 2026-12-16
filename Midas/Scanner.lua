@@ -148,13 +148,17 @@ local function process()
   local num = C_AuctionHouse.GetNumReplicateItems()
   local agg, sample, i = {}, {}, 0
   log(("processing %d auctions..."):format(num))
+  MidasDB.quality = MidasDB.quality or {}
+  local qualities = MidasDB.quality
   local function step()
     local ok, err = pcall(function()
     local stop = math.min(i + CHUNK, num)
     while i < stop do
-      local name, _, count, _, _, _, _, minBid, _, buyout, _, _, _, _, _, _, itemID =
+      local name, _, count, quality, _, _, _, minBid, _, buyout, _, _, _, _, _, _, itemID =
         C_AuctionHouse.GetReplicateItemInfo(i)
       i = i + 1
+      -- item quality (0 = grey junk), for the bargain list; the quick scan's browse results don't carry it
+      if itemID and type(quality) == "number" and qualities[itemID] == nil then qualities[itemID] = quality end
       if itemID and buyout and buyout > 0 and count and count > 0 then
         if #sample < 40 then sample[#sample + 1] = { itemID, name, count, minBid, buyout } end
         local unit = buyout / count
