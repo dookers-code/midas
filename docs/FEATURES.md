@@ -35,6 +35,7 @@ yet seen working in the client. **Idea** = not built.
 | **Settings** | undercut, stale hours, price guard, low-price warning %, buying on/off, coin icons, tooltip on/off, purchase-quote diagnostic | Verified |
 | **AH tab** | A "Midas" tab on the auction house frame that docks the window over it | Verified (position/growth tweak Simulated) |
 | AH tab button styled like the row's other tab buttons: dark, thin gold border, gold text; selected: bright gold border, gold glow from the bottom, white text (#21) | Simulated | Drawn by Midas (no Blizzard tab template, so no taint risk) |
+| Post tab header (#21): the item and count, then one line each for the market facts (short amounts), crafting and a waiting repost, each cut with "..." rather than wrapped; the chosen duration shows in gold instead of greyed out | Simulated | The layout report missed the overlaps the user saw in game (its text widths are estimates) |
 | **Tab split** (#21): the AH's Midas tab has Scan, Shopping, Post, My auctions, Craft; the `/midas` window has Prices, Groups, Craft, Settings. Each place reopens on its last tab. An AH tab asked for from the window (Craft's *Shop for reagents*, the queue's *Shop for missing*) docks onto the open AH, or says to open it | Simulated (smoke test) | |
 | **The look** (#21): the desktop app's dark palette, Arial Narrow, flat buttons, underlined tabs, short money in lists (11g 24s) | Simulated (smoke test and layout report only) | Restyles every tab at once; the AH tab button, the tab split and the busy Post and Craft tabs come next |
 

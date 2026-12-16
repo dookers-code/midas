@@ -120,6 +120,12 @@ function UI.Primary(b)
   return b
 end
 
+-- One of a set of choices (the Post tab's durations): gold text and border when chosen, still clickable.
+function UI.Choose(b, on)
+  b:SetNormalFontObject(on and "MidasFontAccent" or "MidasFont")
+  setBorder(b, on and C.accent or C.line)
+end
+
 function UI.EditBox(parent, w, h)
   local e = CreateFrame("EditBox", nil, parent, BACKDROP_TEMPLATE)
   e:SetSize(w or 120, h or 20)

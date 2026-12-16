@@ -119,6 +119,7 @@ local function refreshForm()
     panel.title:SetText("Select an item from your bags")
     panel.info:SetText("")
     panel.craftInfo:SetText("")
+    panel.repostInfo:SetText("")
     setCalc({}, {}); panel.calcNote:SetText("")
     panel.warn:SetText("")
     panel.postBtn:SetEnabled(false)
@@ -129,17 +130,18 @@ local function refreshForm()
   local f = facts()
   local name = ns.ItemName(st.id) or ("item:" .. st.id)
   local rep = ns.Reposts and ns.Reposts.Find(st.id)
-  panel.title:SetText(("%s  |cff999999x%d in bags|r%s"):format(name, st.count,
-    rep and ("  |cffff7744to repost: %d%s|r"):format(rep.qty, rep.price and (", advised " .. ns.Money(rep.price)) or "") or ""))
+  panel.title:SetText(("%s  |cff8d8c84x%d in bags|r"):format(name, st.count))
+  panel.repostInfo:SetText(rep and ("To repost: %d%s"):format(rep.qty, rep.price and (", advised " .. ns.Money(rep.price)) or "") or "")
+  -- one line of facts, short amounts (the cost block below and the price box are exact)
   local parts = {}
-  parts[#parts + 1] = f.vendor > 0 and ("Vendor " .. ns.Money(f.vendor)) or "|cff999999Not sellable to vendors|r"
-  parts[#parts + 1] = f.mv > 0 and ("Market " .. ns.Money(f.mv)) or "|cff999999No market data|r"
+  parts[#parts + 1] = f.mv > 0 and ("Market " .. ns.MoneyShort(f.mv)) or "|cff8d8c84No market data|r"
   if f.lowest then
-    parts[#parts + 1] = ("Lowest %s |cff999999(%s, %s)|r"):format(ns.Money(f.lowest), f.live and "live" or "last scan", ns.Ago(f.age))
+    parts[#parts + 1] = ("Lowest %s |cff8d8c84(%s, %s)|r"):format(ns.MoneyShort(f.lowest), f.live and "live" or "last scan", ns.Ago(f.age))
   else
-    parts[#parts + 1] = "|cff999999No competing listings known|r"
+    parts[#parts + 1] = "|cff8d8c84No listings known|r"
   end
-  panel.info:SetText(table.concat(parts, "   "))
+  parts[#parts + 1] = f.vendor > 0 and ("Vendor " .. ns.MoneyShort(f.vendor)) or "|cff8d8c84No vendor price|r"
+  panel.info:SetText(table.concat(parts, "    "))
   local c = f.craft
   if c and c.eachToday then
     local usual = (c.eachUsual and math.abs(c.eachUsual - c.eachToday) >= 1)
@@ -205,7 +207,7 @@ local function refreshForm()
 
   for i, b in ipairs(panel.durBtns) do
     b:SetText(P.durations[i].label)
-    if i == (panel.durIdx or 3) then b:Disable() else b:Enable() end
+    UI.Choose(b, i == (panel.durIdx or 3))
   end
   panel.postBtn:SetEnabled((ns.IsAHOpen() and panel.qty and panel.price and not busy and panel.kind
     and panel.sellable ~= false and panel.ahReady ~= false) and true or false)
@@ -367,24 +369,27 @@ UI.RegisterPanel("post", "Post", function(f)
   panel.bagEmpty:SetPoint("TOPLEFT", 20, -60)
   panel.bagEmpty:SetTextColor(0.6, 0.6, 0.6)
 
-  -- right: header
-  panel.title = UI.Text(f, "Select an item from your bags", "GameFontNormalLarge")
-  panel.title:SetPoint("TOPLEFT", 258, -12)
-  panel.title:SetWidth(470)
-  panel.info = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.info:SetPoint("TOPLEFT", 258, -38)
-  panel.info:SetWidth(470)
-  panel.craftInfo = UI.Text(f, "", "GameFontHighlightSmall")   -- shown when you craft the selected item
-  panel.craftInfo:SetPoint("TOPLEFT", 258, -51)
-  panel.craftInfo:SetWidth(470)
-  panel.craftInfo:SetWordWrap(false)
+  -- right: header, one line each (cut with "..." rather than wrapped into the next)
+  local function headerLine(template, y)
+    local t = UI.Text(f, "", template)
+    t:SetPoint("TOPLEFT", 258, y)
+    t:SetWidth(480)
+    t:SetWordWrap(false)
+    return t
+  end
+  panel.title = headerLine("GameFontNormalLarge", -10)
+  panel.title:SetText("Select an item from your bags")
+  panel.info = headerLine("GameFontHighlightSmall", -36)      -- market, lowest, vendor
+  panel.craftInfo = headerLine("GameFontHighlightSmall", -52) -- when you craft the item
+  panel.repostInfo = headerLine("GameFontHighlightSmall", -68) -- when it's waiting to be reposted
+  panel.repostInfo:SetTextColor(1, 0.47, 0.27)
 
   -- middle column: the competition
-  UI.Text(f, "Cheapest listings now", "GameFontNormal"):SetPoint("TOPLEFT", 258, -64)
+  UI.Text(f, "Cheapest listings now", "GameFontNormal"):SetPoint("TOPLEFT", 258, -90)
   panel.checkBtn = UI.Button(f, "Check prices", 100, 20, function() checkPrices() end)
-  panel.checkBtn:SetPoint("TOPLEFT", 400, -62)
+  panel.checkBtn:SetPoint("TOPLEFT", 400, -88)
   local carea = CreateFrame("Frame", nil, f)
-  carea:SetPoint("TOPLEFT", 254, -86)
+  carea:SetPoint("TOPLEFT", 254, -112)
   carea:SetSize(236, 200)
   panel.clist = UI.List(carea, {
     rowHeight = 20, rows = 10,
@@ -409,14 +414,14 @@ UI.RegisterPanel("post", "Post", function(f)
     end,
   })
   panel.noComp = UI.Text(f, "Press Check prices (AH must be open).", "GameFontHighlightSmall")
-  panel.noComp:SetPoint("TOPLEFT", 262, -92)
+  panel.noComp:SetPoint("TOPLEFT", 262, -118)
   panel.noComp:SetTextColor(0.6, 0.6, 0.6)
 
   -- right column: the form
   local fx = 504
-  UI.Text(f, "Quantity", "GameFontNormal"):SetPoint("TOPLEFT", fx, -64)
+  UI.Text(f, "Quantity", "GameFontNormal"):SetPoint("TOPLEFT", fx, -90)
   panel.qtyBox = UI.EditBox(f, 60, 20)
-  panel.qtyBox:SetPoint("TOPLEFT", fx + 70, -62)
+  panel.qtyBox:SetPoint("TOPLEFT", fx + 70, -88)
   panel.qtyBox:SetNumeric(true)
   panel.qtyBox:SetScript("OnTextChanged", function() refreshForm() end)
   local allBtn = UI.Button(f, "All", 40, 20, function()
@@ -424,14 +429,14 @@ UI.RegisterPanel("post", "Post", function(f)
   end)
   allBtn:SetPoint("LEFT", panel.qtyBox, "RIGHT", 8, 0)
 
-  UI.Text(f, "Price each", "GameFontNormal"):SetPoint("TOPLEFT", fx, -94)
+  UI.Text(f, "Price each", "GameFontNormal"):SetPoint("TOPLEFT", fx, -120)
   panel.priceBox = UI.EditBox(f, 110, 20)
-  panel.priceBox:SetPoint("TOPLEFT", fx + 70, -92)
+  panel.priceBox:SetPoint("TOPLEFT", fx + 70, -118)
   panel.priceBox:SetScript("OnTextChanged", function() refreshForm() end)
 
   local function preset(text, x, fn)
     local b = UI.Button(f, text, 70, 20, fn)
-    b:SetPoint("TOPLEFT", fx + x, -120)
+    b:SetPoint("TOPLEFT", fx + x, -146)
     return b
   end
   preset("Undercut", 0, function()
@@ -448,7 +453,7 @@ UI.RegisterPanel("post", "Post", function(f)
     if fc.mv and fc.mv > 0 then panel.priceBox:SetText(P.FormatPlain(fc.mv)) end
   end)
 
-  UI.Text(f, "Duration", "GameFontNormal"):SetPoint("TOPLEFT", fx, -150)
+  UI.Text(f, "Duration", "GameFontNormal"):SetPoint("TOPLEFT", fx, -176)
   panel.durBtns = {}
   for i = 1, 3 do
     local b = UI.Button(f, P.durations[i].label, 70, 20, function()
@@ -456,7 +461,7 @@ UI.RegisterPanel("post", "Post", function(f)
       ns.SetS("postDuration", i)
       refreshForm()
     end)
-    b:SetPoint("TOPLEFT", fx + (i - 1) * 74, -170)
+    b:SetPoint("TOPLEFT", fx + (i - 1) * 74, -196)
     panel.durBtns[i] = b
   end
 
@@ -465,7 +470,7 @@ UI.RegisterPanel("post", "Post", function(f)
   -- once there were four lines with coin icons.)
   panel.calcRows = {}
   for i = 1, 4 do
-    local y = -204 - (i - 1) * 20
+    local y = -230 - (i - 1) * 20
     local l = UI.Text(f, "", "GameFontHighlight")
     l:SetPoint("TOPLEFT", fx, y)
     l:SetWidth(110)
@@ -478,11 +483,11 @@ UI.RegisterPanel("post", "Post", function(f)
     panel.calcRows[i] = { l = l, r = r }
   end
   panel.calcNote = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.calcNote:SetPoint("TOPLEFT", fx, -286)   -- under the 4th cost row (Craft profit)
+  panel.calcNote:SetPoint("TOPLEFT", fx, -312)   -- under the 4th cost row (Craft profit)
   panel.calcNote:SetWidth(240)
   panel.calcNote:SetTextColor(0.6, 0.6, 0.6)
   panel.warn = UI.Text(f, "", "GameFontHighlightSmall")
-  panel.warn:SetPoint("TOPLEFT", 258, -304)
+  panel.warn:SetPoint("TOPLEFT", 258, -330)
   panel.warn:SetWidth(470)
   panel.warn:SetSpacing(4)
 
