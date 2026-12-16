@@ -145,7 +145,7 @@ local function refreshForm()
     local usual = (c.eachUsual and math.abs(c.eachUsual - c.eachToday) >= 1)
       and ("  |cff999999(usually %s)|r"):format(ns.Money(c.eachUsual)) or ""
     -- break-even first: it's what matters when picking a price, and the line is cut at 470 px if it's long
-    panel.craftInfo:SetText(("|cffffd100Break-even %s|r   |cff88ccffcrafted%s:|r %s each today%s"):format(
+    panel.craftInfo:SetText(("|cffe0b44aBreak-even %s|r   |cff88ccffcrafted%s:|r %s each today%s"):format(
       ns.Money(c.floor), c.recipe.learned and "" or " (recipe not known)", ns.Money(c.eachToday), usual))
   elseif c then
     panel.craftInfo:SetText(("|cff88ccffYou craft this|r (%s): |cff999999some reagents have no price yet|r"):format(c.prof))
@@ -172,7 +172,7 @@ local function refreshForm()
     if f.craft and f.craft.eachToday then   -- what's left once the cost of crafting them is taken off
       local profit = net - panel.qty * f.craft.eachToday
       labels[4] = "Craft profit"   -- short: the label column is 110 px
-      values[4] = profit >= 0 and ("|cff55ff55" .. ns.Money(profit) .. "|r") or ("|cffff6666-|r" .. ns.Money(-profit))
+      values[4] = profit >= 0 and ("|cff3fb27f" .. ns.Money(profit) .. "|r") or ("|cffe66767-|r" .. ns.Money(-profit))
     end
     if panel.kind == "item" then note = "Single item: buyout only (bid = buyout, no bidding)" end
   elseif not panel.price then
@@ -194,7 +194,7 @@ local function refreshForm()
     }
   end
   if panel.sellable == false then
-    panel.warn:SetText("|cffff5555The game says this item can't be posted: " .. (panel.sellReason or "it cannot be sold at the auction house.") .. "|r")
+    panel.warn:SetText("|cffe66767The game says this item can't be posted: " .. (panel.sellReason or "it cannot be sold at the auction house.") .. "|r")
   elseif #warns > 0 then
     local lines = {}
     for i, w in ipairs(warns) do lines[i] = "|cffff9900! " .. w .. "|r" end
@@ -337,12 +337,13 @@ UI.RegisterPanel("post", "Post", function(f)
     build = function(row)
       row.bg = row:CreateTexture(nil, "BACKGROUND")
       row.bg:SetAllPoints()
-      row.bg:SetColorTexture(0.7, 0.5, 1, 0.22)
+      row.bg:SetColorTexture(unpack(UI.SELECTED))
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(16, 16)
       row.icon:SetPoint("LEFT", 6, 0)
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(150)
-      row.count = UI.Text(row, "", "GameFontHighlightSmall"); row.count:SetPoint("RIGHT", -2, 0); row.count:SetWidth(50)
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 26, 0); row.name:SetWidth(166)
+      row.name:SetWordWrap(false)   -- long names end in "..." instead of running into the next row
+      row.count = UI.Text(row, "", "GameFontHighlightSmall"); row.count:SetPoint("RIGHT", -2, 0); row.count:SetWidth(30)
       row.count:SetJustifyH("RIGHT")
       row:SetScript("OnClick", function(self) if self.stack then selectStack(self.stack) end end)
       row:SetScript("OnEnter", function(self)
@@ -402,7 +403,7 @@ UI.RegisterPanel("post", "Post", function(f)
     end,
     update = function(row, l)
       row.listing = l
-      row.price:SetText(ns.Money(l.p))
+      row.price:SetText(ns.MoneyShort(l.p))
       row.qty:SetText("x" .. tostring(l.q or 1))
       row.owner:SetText(tostring(l.o or "?"))
     end,
@@ -485,7 +486,7 @@ UI.RegisterPanel("post", "Post", function(f)
   panel.warn:SetWidth(470)
   panel.warn:SetSpacing(4)
 
-  panel.postBtn = UI.Button(f, "Post", 150, 28, onPostClick)
+  panel.postBtn = UI.Primary(UI.Button(f, "Post", 150, 28, onPostClick))
   panel.postBtn:SetPoint("BOTTOMRIGHT", -14, 38)
   panel.status = UI.Text(f, "", "GameFontHighlight")
   panel.status:SetPoint("BOTTOMLEFT", 258, 10)
@@ -495,7 +496,7 @@ UI.RegisterPanel("post", "Post", function(f)
     if st.step == "posting" then
       setStatus("Posting...")
     elseif st.step == "done" then
-      setStatus("|cff55ff55" .. (st.message or "Posted.") .. "|r")
+      setStatus("|cff3fb27f" .. (st.message or "Posted.") .. "|r")
       if ns.Reposts and st.itemID then ns.Reposts.Posted(st.itemID, st.qty) end
       C_Timer.After(0.6, function()
         loadBags()
@@ -503,7 +504,7 @@ UI.RegisterPanel("post", "Post", function(f)
         if ns.OnGroupsChanged then ns.OnGroupsChanged() end
       end)
     elseif st.step == "failed" then
-      setStatus("|cffff5555" .. (st.message or "Post failed.") .. "|r")
+      setStatus("|cffe66767" .. (st.message or "Post failed.") .. "|r")
     end
     refreshForm()
   end

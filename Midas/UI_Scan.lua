@@ -48,9 +48,9 @@ local function refresh()
   if not panel.status then return end
   local open = ns.IsAHOpen()
   if open then
-    panel.ah:SetText("Auction house: |cff55ff55open|r   (" .. ns.AHLabel(ns.CurrentAHKey()) .. ")")
+    panel.ah:SetText("Auction house: |cff3fb27fopen|r   (" .. ns.AHLabel(ns.CurrentAHKey()) .. ")")
   else
-    panel.ah:SetText("Auction house: |cffff5555closed|r. Open it to scan.")
+    panel.ah:SetText("Auction house: |cffe66767closed|r. Open it to scan.")
   end
   panel.full:SetEnabled(open and not ns.IsScanning())
   panel.quick:SetEnabled(open and not ns.IsScanning())
@@ -72,7 +72,7 @@ local function refresh()
       if ls.full and now - ls.full < FULL_COOLDOWN then
         row[5]:SetText("|cffff9900~" .. fmtDur(FULL_COOLDOWN - (now - ls.full)) .. " left|r")
       else
-        row[5]:SetText(ls.full and "|cff55ff55probably ready|r" or "|cff999999-|r")
+        row[5]:SetText(ls.full and "|cff3fb27fprobably ready|r" or "|cff999999-|r")
       end
       row[6]:SetText(ls.quick and ns.Ago(ls.quick) or "|cff999999never|r")
       for c = 1, #COLS do row[c]:Show() end
@@ -89,7 +89,7 @@ UI.RegisterPanel("scan", "Scan", function(f)
   panel.ah = UI.Text(f, "", "GameFontHighlight")
   panel.ah:SetPoint("TOPLEFT", 14, -14)
 
-  panel.full = UI.Button(f, "Full scan", 130, 28, function() ns.StartScan() end)
+  panel.full = UI.Primary(UI.Button(f, "Full scan", 130, 28, function() ns.StartScan() end))
   panel.full:SetPoint("TOPLEFT", 14, -44)
   panel.quick = UI.Button(f, "Quick scan", 130, 28, function() ns.StartQuickScan() end)
   panel.quick:SetPoint("LEFT", panel.full, "RIGHT", 10, 0)
@@ -113,7 +113,7 @@ UI.RegisterPanel("scan", "Scan", function(f)
   panel.bar:SetPoint("TOPLEFT", 14, -154)
   panel.bar:SetSize(500, 10)
   panel.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
-  panel.bar:SetStatusBarColor(1, 0.82, 0, 0.9)
+  panel.bar:SetStatusBarColor(UI.C.accent[1], UI.C.accent[2], UI.C.accent[3], 0.9)
   panel.bar:SetMinMaxValues(0, 1)
   panel.bar:SetValue(0)
   panel.bar:Hide()
@@ -192,9 +192,9 @@ UI.RegisterPanel("scan", "Scan", function(f)
     update = function(row, d)
       row.itemID = d.id
       row.cols[1]:SetText((ns.ItemName and ns.ItemName(d.id)) or ("item " .. d.id))
-      row.cols[2]:SetText(ns.Money(d.p))
-      row.cols[3]:SetText(ns.Money(d.mv))
-      row.cols[4]:SetText(("|cff55ff55-%d%%|r"):format(math.floor(d.off * 100 + 0.5)))
+      row.cols[2]:SetText(ns.MoneyShort(d.p))
+      row.cols[3]:SetText(ns.MoneyShort(d.mv))
+      row.cols[4]:SetText(("|cff3fb27f-%d%%|r"):format(math.floor(d.off * 100 + 0.5)))
       row.cols[5]:SetText(ns.FmtNum(d.q))
     end,
   })

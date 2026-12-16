@@ -43,26 +43,27 @@ local function judge(price, it)
   if it.limit and price <= it.limit + 0.5 then return "pricey" end
   return "loses"
 end
-local JUDGE_COLOR = { good = "|cff55ff55", pricey = "|cffffd100", loses = "|cffff5544" }
+local JUDGE_COLOR = { good = "|cff3fb27f", pricey = "|cffe0b44a", loses = "|cffe66767" }
 
 -- One line of advice for paying `each` per item, or "" when it's a good price.
 local function priceAdvice(each, it)
   local j = judge(each, it)
   if j == "pricey" then
-    return ("\n|cffffd100Pricier than usual (usually %s), but the craft still makes money up to %s each.|r"):format(
+    return ("\n|cffe0b44aPricier than usual (usually %s), but the craft still makes money up to %s each.|r"):format(
       ns.Money(it.max), ns.Money(it.limit))
   elseif j == "loses" then
-    return ("\n|cffff5544Over %s each the craft loses money at today's sale price: buy fewer, or wait.|r"):format(
+    return ("\n|cffe66767Over %s each the craft loses money at today's sale price: buy fewer, or wait.|r"):format(
       ns.Money(it.limit or it.max))
   end
   return ""
 end
 
 -- A price coloured by judge(): green good, yellow pricier than usual but still worth it, red loses money.
-local function vsMax(price, it)
+local function vsMax(price, it, short)
+  local m = short and ns.MoneyShort or ns.Money
   local j = judge(price, it)
-  if not j then return ns.Money(price) end
-  return JUDGE_COLOR[j] .. ns.Money(price) .. "|r"
+  if not j then return m(price) end
+  return JUDGE_COLOR[j] .. m(price) .. "|r"
 end
 
 -- Listings fetched since the current search started (older persisted ones are not shown as if they were live).
@@ -172,9 +173,9 @@ local function refreshBuy()
     local name = ns.ItemName(id) or ("item:" .. id)
     local l = panel.selListing
     if l then
-      panel.sel:SetText(("|cffffd100%s|r  %s x%d from %s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?")))
+      panel.sel:SetText(("|cffe0b44a%s|r  %s x%d from %s"):format(name, vsMax(l.p, it), l.q or 1, tostring(l.o or "?")))
     else
-      panel.sel:SetText(("|cffffd100%s|r  |cff999999click a listing to select it|r"):format(name))
+      panel.sel:SetText(("|cffe0b44a%s|r  |cff999999click a listing to select it|r"):format(name))
     end
   else
     panel.sel:SetText("|cff999999Click a listing, or an item on the left.|r")
@@ -237,7 +238,7 @@ local function refreshBuy()
       mvTxt = ("  (%d%% of market)"):format(math.floor(st.total / (mv * st.qty) * 100 + 0.5))
     end
     local head = ("%sConfirm: %d x %s for %s%s"):format(
-      st.priceChanged and "|cffff5555Price changed!|r  " or "", st.qty or 1, st.name or "item", ns.Money(st.total), mvTxt)
+      st.priceChanged and "|cffe66767Price changed!|r  " or "", st.qty or 1, st.name or "item", ns.Money(st.total), mvTxt)
     if st.warn then
       head = head .. ("\n|cffff9900%d%% above the listings you saw. Hold Shift and click Confirm to buy anyway.|r"):format(math.floor(st.over + 0.5))
     elseif st.notice then
@@ -259,10 +260,10 @@ local function refreshBuy()
       pit.bought = (pit.bought or 0) + (st.qty or 1)
       refreshLists(true)
     end
-    panel.buyText:SetText("|cff55ff55" .. (st.message or "Done.") .. "|r" ..
+    panel.buyText:SetText("|cff3fb27f" .. (st.message or "Done.") .. "|r" ..
       (pit and ("  |cffaaaaaa%d more needed.|r"):format(stillNeeded(pit)) or ""))
   elseif step == "failed" then
-    panel.buyText:SetText("|cffff5555" .. (st.message or "Purchase failed.") .. "|r")
+    panel.buyText:SetText("|cffe66767" .. (st.message or "Purchase failed.") .. "|r")
   elseif it and isCommodity and ls then
     -- what the quantity in the box costs right now, against the list's max
     local qty = tonumber(panel.qtyBox:GetText())
@@ -408,7 +409,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.bar:SetPoint("TOPLEFT", 14, -58)
   panel.bar:SetSize(450, 6)
   panel.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
-  panel.bar:SetStatusBarColor(0.7, 0.5, 1, 0.9)
+  panel.bar:SetStatusBarColor(UI.C.accent[1], UI.C.accent[2], UI.C.accent[3], 0.9)
   panel.bar:SetMinMaxValues(0, 1)
   panel.bar:Hide(); panel.barBg:Hide()
 
@@ -423,7 +424,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     build = function(row)
       row.bg = row:CreateTexture(nil, "BACKGROUND")
       row.bg:SetAllPoints()
-      row.bg:SetColorTexture(0.7, 0.5, 1, 0.22)
+      row.bg:SetColorTexture(unpack(UI.SELECTED))
       row.icon = row:CreateTexture(nil, "ARTWORK")
       row.icon:SetSize(16, 16)
       row.icon:SetPoint("LEFT", 6, 0)
@@ -445,7 +446,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       if d.all then
         row.bg:SetShown(panel.selItem == nil)
         row.icon:SetTexture(nil)
-        row.name:SetText("|cffffd100All items|r")
+        row.name:SetText("|cffe0b44aAll items|r")
         row.info:SetText(("|cff999999%d listings|r"):format(d.total or 0))
       else
         row.bg:SetShown(panel.selItem == d.id)
@@ -454,10 +455,10 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
         local prefix = ""
         if it then
           local left = stillNeeded(it)
-          prefix = left > 0 and ("|cffffd100%dx|r "):format(left) or "|cff55ff55done|r "
+          prefix = left > 0 and ("|cffe0b44a%dx|r "):format(left) or "|cff3fb27fdone|r "
         end
         row.name:SetText((d.searched and d.count == 0 and "|cff777777" or "") .. prefix .. (d.name or ("item:" .. d.id)))
-        if d.count > 0 then row.info:SetText(vsMax(d.lowest, it))
+        if d.count > 0 then row.info:SetText(vsMax(d.lowest, it, true))
         elseif d.searched then row.info:SetText("|cff777777sold out|r")
         elseif panel.failed and panel.failed[d.id] then row.info:SetText("|cffff7744no answer|r")
         else row.info:SetText("|cff777777-|r") end
@@ -486,8 +487,8 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     build = function(row)
       row.bg = row:CreateTexture(nil, "BACKGROUND")
       row.bg:SetAllPoints()
-      row.bg:SetColorTexture(0.7, 0.5, 1, 0.25)
-      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 4, 0); row.name:SetWidth(148)
+      row.bg:SetColorTexture(unpack(UI.SELECTED))
+      row.name = UI.Text(row, "", "GameFontHighlight"); row.name:SetPoint("LEFT", 4, 0); row.name:SetWidth(148); row.name:SetWordWrap(false)
       row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 158, 0); row.price:SetWidth(90)
       row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 252, 0); row.qty:SetWidth(50)
       row.pct = UI.Text(row, "", "GameFontHighlight"); row.pct:SetPoint("LEFT", 306, 0); row.pct:SetWidth(70)
@@ -514,11 +515,11 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
       row.listing = d
       row.bg:SetShown(panel.selListing == d)
       row.name:SetText(d.name or ("item:" .. d.id))
-      row.price:SetText(vsMax(d.p, planItem(d.id)))
+      row.price:SetText(vsMax(d.p, planItem(d.id), true))
       row.qty:SetText(tostring(d.q))
       if d.mv > 0 then
         local p = d.p / d.mv
-        local color = (p < 0.8 and "|cff55ff55") or (p > 1.1 and "|cffff6666") or "|cffffffff"
+        local color = (p < 0.8 and "|cff3fb27f") or (p > 1.1 and "|cffe66767") or "|cffffffff"
         row.pct:SetText(("%s%d%%|r"):format(color, math.floor(p * 100 + 0.5)))
       else
         row.pct:SetText("|cff777777-|r")
@@ -568,6 +569,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
     end
     if not ok then setStatus(err) end
   end)
+  UI.Primary(panel.buyBtn)
   panel.buyBtn:SetPoint("BOTTOMLEFT", 380, 82)
   panel.buyText = UI.Text(f, "", "GameFontHighlightSmall")
   -- grows DOWN from under the quantity row to just above the Confirm buttons (it used to grow up over them)
@@ -577,6 +579,7 @@ UI.RegisterPanel("shopping", "Shopping", function(f)
   panel.confirmBtn = UI.Button(f, "Confirm purchase", 150, 24, function()
     if ns.S("enableBuying") then ns.Shop.Confirm(IsShiftKeyDown()) end
   end)   -- straight from the click
+  UI.Primary(panel.confirmBtn)
   panel.confirmBtn:SetPoint("BOTTOMLEFT", 248, 4)
   panel.cancelBtn = UI.Button(f, "Cancel", 80, 24, function()
     if ns.Shop.state.step == "confirm" then ns.Shop.Cancel() else ns.Shop.Reset() end

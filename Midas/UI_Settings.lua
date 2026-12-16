@@ -31,22 +31,22 @@ UI.RegisterPanel("settings", "Settings", function(f)
   local h3 = UI.Text(f, "Shopping: if a purchase quote is this much above what the listings showed, Confirm needs Shift held. 0 = off.", "GameFontHighlightSmall")
   h3:SetPoint("TOPLEFT", 16, -154); h3:SetTextColor(0.7, 0.7, 0.7); h3:SetWidth(720)
 
-  panel.tip = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  panel.tip:SetPoint("TOPLEFT", 12, -184)
+  panel.tip = UI.Check(f)
+  panel.tip:SetPoint("TOPLEFT", 16, -188)
   local tl = UI.Text(f, "Show Midas info in item tooltips", "GameFontNormal")
-  tl:SetPoint("LEFT", panel.tip, "RIGHT", 4, 0)
+  tl:SetPoint("LEFT", panel.tip, "RIGHT", 8, 0)
 
-  panel.buy = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  panel.buy:SetPoint("TOPLEFT", 12, -214)
+  panel.buy = UI.Check(f)
+  panel.buy:SetPoint("TOPLEFT", 16, -218)
   local bl = UI.Text(f, "Allow buying from the Shopping tab", "GameFontNormal")
-  bl:SetPoint("LEFT", panel.buy, "RIGHT", 4, 0)
-  local bh = UI.Text(f, "Buying is always two clicks (Buy, then Confirm). Turn this off to hide the Buy button; Shopping then only shows what to look for in Blizzard's Buy tab.", "GameFontHighlightSmall")
+  bl:SetPoint("LEFT", panel.buy, "RIGHT", 8, 0)
+  local bh = UI.Text(f, "Buying is always two clicks (Buy, then Confirm). Off: no Buy button; Shopping only shows what to look for in Blizzard's Buy tab.", "GameFontHighlightSmall")
   bh:SetPoint("TOPLEFT", 36, -240); bh:SetTextColor(0.7, 0.7, 0.7); bh:SetWidth(700)
 
-  panel.icons = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  panel.icons:SetPoint("TOPLEFT", 12, -268)
+  panel.icons = UI.Check(f)
+  panel.icons:SetPoint("TOPLEFT", 16, -272)
   local il2 = UI.Text(f, "Show gold / silver / copper as coin icons", "GameFontNormal")
-  il2:SetPoint("LEFT", panel.icons, "RIGHT", 4, 0)
+  il2:SetPoint("LEFT", panel.icons, "RIGHT", 8, 0)
 
   labeled(f, "Bargains: % under market", -306)
   panel.snipe = UI.EditBox(f, 50, 20)
@@ -102,10 +102,10 @@ UI.RegisterPanel("settings", "Settings", function(f)
       local S = ns.Shop
       local msg
       if S.lastQuote then
-        msg = ("|cff55ff55%s WORKS.|r Quote %s total (%s each)."):format(label, ns.Money(S.lastQuote.total), ns.Money(S.lastQuote.unit))
+        msg = ("|cff3fb27f%s WORKS.|r Quote %s total (%s each)."):format(label, ns.Money(S.lastQuote.total), ns.Money(S.lastQuote.unit))
         if C_AuctionHouse.CancelCommoditiesPurchase then C_AuctionHouse.CancelCommoditiesPurchase(diagId()) end
       elseif S.lastBlocked then
-        msg = ("|cffff5555%s BLOCKED by the game:|r %s"):format(label, tostring(S.lastBlocked))
+        msg = ("|cffe66767%s BLOCKED by the game:|r %s"):format(label, tostring(S.lastBlocked))
       elseif S.lastUnavailable then
         msg = ("|cffff9900%s: price unavailable.|r The call was allowed, but the server had no quote. Press 1 first and wait."):format(label)
       else
