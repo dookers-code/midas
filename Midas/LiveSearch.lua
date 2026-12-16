@@ -184,6 +184,21 @@ function L.Cancel(reason)
   if state.opts and state.opts.onDone then state.opts.onDone(state.stats, true) end
 end
 
+-- Search this item next, if it's still waiting in the running search's queue (Shopping: the item you clicked).
+-- The item being searched right now finishes first. Returns true if it moved.
+function L.Prioritize(id)
+  if not state.active then return false end
+  for i = state.idx + 1, #state.queue do
+    if state.queue[i] == id then
+      if i == state.idx + 1 then return true end
+      table.remove(state.queue, i)
+      table.insert(state.queue, state.idx + 1, id)
+      return true
+    end
+  end
+  return false
+end
+
 -- ids: item ids to search; mode: "fast" or "full"
 function L.Start(ids, mode, opts)
   if state.active then return ns.Print("a live search is already running") end

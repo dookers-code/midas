@@ -253,32 +253,31 @@ if sp and sp.searchBtn then
   pump(clock + 60)
   check("search resolved the 3 group items", #sp.ids == 3)
   check("search used per-item listing queries, never browse-by-name", #searches == 3 and browseCalls == 0)
-  check("ALL listings from every item appear on the right", #sp.listings == 3)
-  local seen = {}
-  for _, l in ipairs(sp.listings) do seen[l.id] = (seen[l.id] or 0) + 1 end
-  check("right pane holds Peacebloom x2 and Silverleaf x1", seen[10] == 2 and seen[11] == 1 and not seen[20])
-  check("left list = All items + 3 items", #sp.items == 4 and sp.items[1].all and sp.items[1].total == 3)
-  check("sold-out item flagged, items with listings are not", sp.items[4].searched and sp.items[4].count == 0
-    and sp.items[2].count == 2 and sp.items[3].count == 1)
+  check("the first item is picked: its 2 listings on the right", sp.selItem == 10 and #sp.listings == 2
+    and sp.listings[1].id == 10 and sp.listings[2].id == 10)
+  check("left list = the 3 items, no All items row", #sp.items == 3 and not sp.items[1].all)
+  check("sold-out item flagged, items with listings are not", sp.items[3].searched and sp.items[3].count == 0
+    and sp.items[1].count == 2 and sp.items[2].count == 1)
   local rec = MidasDB.prices["6933|1|Alliance"]
   check("items with listings keep real quantities (no false sold out)", rec[10].q == 70 and rec[11].q == 40)
   check("genuinely empty item recorded as sold out", rec[20].q == 0)
 
-  -- clicking an item filters the right pane and does NOT search again
+  -- clicking an item shows its listings and does NOT search again
   local before = #searches
-  local itemRow
-  for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.id == 10 then itemRow = row end end
+  local function itemRowFor(id)
+    for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.id == id then return row end end
+  end
+  local itemRow = itemRowFor(11)
   check("item row exists", itemRow ~= nil)
   if itemRow then try("click item row", itemRow._scripts.OnClick, itemRow) end
   pump(clock + 30)
-  check("clicking an item filters to its 2 listings", #sp.listings == 2 and sp.listings[1].id == 10)
+  check("clicking an item shows its 1 listing", #sp.listings == 1 and sp.listings[1].id == 11)
   check("clicking an item did not trigger a search", #searches == before)
-  check("clicking All restores every listing", (function()
-    local allRow
-    for _, row in ipairs(sp.ilist.rows) do local d = rawget(row, "data"); if d and d.all then allRow = row end end
-    if allRow then try("click all row", allRow._scripts.OnClick, allRow) end
-    return #sp.listings == 3 and #searches == before
-  end)())
+  local soldRow = itemRowFor(20)
+  if soldRow then try("click the sold-out item", soldRow._scripts.OnClick, soldRow) end
+  check("a sold-out item says so", #sp.listings == 0 and sp.noListings._shown and sp.noListings:GetText():find("sold out", 1, true))
+  if itemRowFor(10) then try("back to Peacebloom", itemRowFor(10)._scripts.OnClick, itemRowFor(10)) end
+  check("back on Peacebloom's 2 listings", #sp.listings == 2)
 
   -- select a Peacebloom listing, buy 5: Buy -> quote -> Confirm -> success
   local lrow
