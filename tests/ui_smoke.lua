@@ -627,6 +627,23 @@ if cp and cp.list then
     end
   end
   check("picking a group clears the recipe list", sp.plan == nil and sp.sourceBtn:GetText():find("Group:", 1, true) ~= nil)
+  check("picking a group lists its items before any search", #sp.ids == 3 and #sp.items == 3
+    and sp.status:GetText():find("Press Search", 1, true) ~= nil)
+
+  -- recent filters come up under the filter box; picking one searches it
+  ns.Shop.Remember("peacebloom")
+  sp.filterBox:SetText("pea")
+  try("type in the filter", sp.filterBox._scripts.OnTextChanged, sp.filterBox, true)
+  local menu = ns.UI._menu
+  local pick
+  for _, row in ipairs(menu.list.rows) do if rawget(row, "value") == "peacebloom" then pick = row end end
+  check("a recent filter is suggested", menu._shown and pick ~= nil)
+  local nS = #searches
+  if pick then try("pick the suggestion", pick._scripts.OnClick, pick) end
+  pump(clock + 30)
+  check("picking it fills the box and searches", sp.filterBox:GetText() == "peacebloom" and #searches == nS + 1)
+  sp.filterBox:SetText("")
+  MidasDB.shopHistory = nil
 
   -- a reagent a vendor sells cheaper (Vendor.lua): costed at the vendor, not searched, named under the list
   MidasDB.vendor = { [11] = { p = 1000, s = 5, t = os.time() } }   -- item 11: AH 1500, vendor 1000 each

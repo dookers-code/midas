@@ -66,5 +66,19 @@ check("timestamps stay aligned after trimming (first kept sample)", tr.h[1] == 1
 -- number formatting
 check("FmtNum thousands separators", ns.FmtNum(5416) == "5,416" and ns.FmtNum(999) == "999" and ns.FmtNum(1234567) == "1,234,567" and ns.FmtNum(0) == "0" and ns.FmtNum(100) == "100")
 
+-- market over the last 3 days vs the last 7 (Shopping's item list)
+local D = 86400
+local rec = { h = { 100, 100, 100, 80, 80, 80 }, ht = { 1 * D, 2 * D, 3 * D, 6 * D, 7 * D, 8 * D } }
+local v3, n3 = ns.MarketOver(rec, 3)
+local v7, n7 = ns.MarketOver(rec, 7)
+check("MarketOver: 3 days before the newest sample", v3 == 80 and n3 == 3)
+check("MarketOver: 7 days (the edge counts: all 6)", n7 == 6 and v7 == 90)
+local pct, s3, s7 = ns.MarketCompare(rec)
+check("MarketCompare: 80 vs 90 = about -11%", pct and math.abs(pct - (80 / 90 - 1) * 100) < 0.01 and s3 == 80 and s7 == 90)
+check("MarketCompare: nothing older than 3 days, nothing to compare",
+  ns.MarketCompare({ h = { 50, 60 }, ht = { 7 * D, 8 * D } }) == nil)
+check("MarketCompare: no times", ns.MarketCompare({ h = { 50, 60 } }) == nil and ns.MarketCompare(nil) == nil)
+check("MarketOver: an untimed sample doesn't count", select(2, ns.MarketOver({ h = { 1, 2, 3 }, ht = { [2] = D, [3] = 2 * D } }, 7)) == 2)
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

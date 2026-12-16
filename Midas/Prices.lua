@@ -67,6 +67,35 @@ function ns.MarketValue(h, ht)
   return n > 0 and sum / n or med
 end
 
+-- Market value over the last `days` before the item's newest sample (same rule as ns.MarketValue, on those
+-- samples only). Returns the value and how many samples went into it; nil without timed samples in the window.
+function ns.MarketOver(rec, days)
+  local h, ht = rec and rec.h, rec and rec.ht
+  if not h or not ht then return nil end
+  local newest
+  for i = 1, #h do
+    local t = ht[i]
+    if t and (not newest or t > newest) then newest = t end
+  end
+  if not newest then return nil end
+  local keep = {}
+  for i = 1, #h do
+    local t = ht[i]
+    if t and t >= newest - days * 86400 then keep[#keep + 1] = h[i] end
+  end
+  if #keep == 0 then return nil end
+  return ns.MarketValue(keep), #keep
+end
+
+-- The last 3 days against the last 7: percent change, the 3-day and the 7-day value. nil unless the 7 days hold
+-- samples older than the 3 (otherwise they are the same samples and nothing is compared).
+function ns.MarketCompare(rec)
+  local short, ns3 = ns.MarketOver(rec, 3)
+  local long, ns7 = ns.MarketOver(rec, 7)
+  if not short or not long or long <= 0 or ns7 <= ns3 then return nil end
+  return (short / long - 1) * 100, short, long
+end
+
 local function shiftDown(t, n)   -- drop the first of n entries, keeping holes aligned
   for i = 1, n - 1 do t[i] = t[i + 1] end
   t[n] = nil

@@ -190,5 +190,27 @@ S.Reset()
 fire("ADDON_ACTION_BLOCKED", "Midas", "PostItem()")
 check("a block with no purchase running changes nothing", S.state.step == "idle")
 
+-- recent Shopping filters
+MidasDB.shopHistory = nil
+S.Remember("  t:herb mv>5g ")
+S.Remember("peacebloom")
+S.Remember("flask")
+S.Remember("Peacebloom")   -- again, other case: moves to the front, no duplicate
+check("remember: newest first, trimmed, no duplicates", table.concat(MidasDB.shopHistory, "|") == "Peacebloom|flask|t:herb mv>5g")
+S.Remember("   ")
+check("remember: blank ignored", #MidasDB.shopHistory == 3)
+check("recent: empty text lists all", #S.Recent("") == 3)
+check("recent: a part of the text matches", S.Recent("lask")[1] == "flask")
+local saved = MidasDB.shopHistory
+MidasDB.shopHistory = { "toad", "oak", "oakleaf" }
+check("recent: starts-with first, then contains, newest first in each", table.concat(S.Recent("oa"), "|") == "oak|oakleaf|toad")
+MidasDB.shopHistory = saved
+check("recent: the exact text isn't suggested back", #S.Recent("flask") == 0)
+check("recent: case-insensitive", S.Recent("PEACE")[1] == "Peacebloom")
+for i = 1, 20 do S.Remember("q" .. i) end
+check("remember: capped", #MidasDB.shopHistory == S.HISTORY_MAX and MidasDB.shopHistory[1] == "q20")
+check("recent: at most max", #S.Recent("q", 5) == 5)
+MidasDB.shopHistory = nil
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
