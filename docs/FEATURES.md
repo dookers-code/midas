@@ -41,6 +41,7 @@ yet seen working in the client. **Idea** = not built.
 | **Item page**: lowest / market value / 7-day change / quantity, price-over-time chart (scan history + price DB samples), saved listing ladder with cumulative cost, every archived scan of the item | Verified | Seller names are left out, as in the tooltip |
 | **Groups**, **Scans**, **Logs** pages | Verified | Logs have UI escape codes stripped |
 | `rust/midas-app`: the same page in a native window, answered by Rust (`cargo run -p midas-app`) | Built; every view checked in the app's WebView over DevTools, not yet seen by the user | Same JSON as the Python portal on real data. Redraws by itself within ~2 s when the game writes `Midas.lua`, archives new scans on load, installs from an `.msi` (`cargo tauri build`). Meant to replace `tools/portal.py` on Windows; the Python portal stays as the reference implementation |
+| **Characters** page (app only, #18): totals (gold, items at market value, on the AH), a card per character (gold, mailbox gold, item value priced on that character's own server and faction, active auctions, professions, when each place was seen, account folder), a gold chart, and **Where is it?** (an item across every character's bags, bank, mail and auctions; empty = most valuable holdings) | Built; checked in the app window over DevTools on real data (Fookie and Wooker, two accounts), not yet seen by the user | Reads `MidasDB.chars` from every account's file. Fookie's chart starts with three 0 samples saved before the #16 fix |
 
 ### Character snapshots (`Chars.lua`, for the app's character pages)
 | Feature | Status | Notes |
@@ -91,7 +92,8 @@ Roughly in the order they would be most useful. None of these are built.
 2. **Group operations / bulk posting**: attach posting rules (undercut, min/max price, duration, stack size) to a
    group and post it item by item with one click each.
 3. **Character portal** (below). The market-data half exists (the app and `tools/portal.py`); the addon's snapshot
-   module is built (step 6a, not yet seen in game); the app's character pages are next (step 6b).
+   module is verified in game (step 6a) and the app's Characters page is built (step 6b, #18). Later: ledger and
+   crafting pages.
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
 5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);
    (2) record vendor prices while a merchant is open (built, not yet seen in game); (3) a Craft tab (built, seen in game 2026-12-14): cost from
