@@ -553,3 +553,48 @@ stock" tile on the queue when it differs.
    when nothing else covers the stock, with a test.
 3. Count buys from all your characters, not just this one (items move between alts by mail). What could go
    wrong when two characters bought the same item at different prices?
+
+### Lesson 10: writing data out, plain values, safe file replacement (PR: price sync)
+Read `midas-core/src/sync.rs`: `merge` first, then `write_value`, `plain`, and `replace_file`.
+
+- **Merging as a pure function.** `merge(a, b) -> Rec` only reads its inputs and returns a new record, so the
+  tests can check it without files or Lua, including that merging again changes nothing (*idempotent*). That
+  matters here: you may sync many times.
+- **`last_mut()` and `match` guards.** `Some(last) if t - last.t < SAMPLE_GAP => last.v = s.v` changes the last
+  sample in place when the new one is too close, otherwise the `_` arm pushes. A guard (`if ...` after a
+  pattern) adds a condition to a match arm.
+- **Writing Lua.** `write_value` walks a Lua table and writes the game's own format: the list part as plain
+  values, the other keys as `[key] = value`, CRLF line ends, strings escaped. `write!(out, "{n}")` writes
+  formatted text into a `Vec<u8>` (`std::io::Write`), and `{}` on an `f64` gives the shortest text that reads
+  back as exactly the same number.
+- **Values tied to their Lua.** An mlua `Table` belongs to one Lua instance. Using it after that Lua is gone,
+  or as a key in another Lua's table, panics. `plain()` copies a value into plain Rust enums (`Plain`, `Key`),
+  which compare fine across instances. `Key` derives `Ord` to be a `BTreeMap` key. `f64` isn't `Ord`, so a
+  key with a fraction is stored by its bits (`to_bits`).
+- **Replacing a file safely.** Write to `Midas.lua.midas-sync.tmp`, read it back in a fresh Lua and compare with
+  what was meant, check the app can load it, copy the original to `.midas-sync.bak`, then `rename` the temp
+  file over the original. A rename is one step: a crash leaves the old file or the new one, never half of each.
+- **Refusing when unsure.** `wow_running()` returns `true` when it can't tell, so a mistake means "not
+  written", never "written while the game will overwrite it".
+- **Remembering what was learned.** Whether two keys are one auction house is judged from scans taken within an
+  hour of each other. The first real `--write` found none (the two accounts' last scans were hours apart), so it
+  shared names but no prices. Now a link seen once is stored in `midas.sqlite` (`ah_links`) and holds on later
+  syncs: `known_links` reads it, `remember_links` writes it with `INSERT OR REPLACE`.
+- **A `thread_local!` switch for tests.** The tests must write files even when the game happens to be open on
+  this computer. A per-thread flag lets them skip the check, without adding a public way around it.
+
+**Checked:** on the real files, scans from both servers agree on 1,486 of 2,316 items above 10s (the same lowest
+price), so `6923|1|Alliance` and `6933|1|Alliance` are one auction house. The dry run would give Wooker's file
+289 more items and 3,892 item names. Both real files were also rewritten in memory and read back: every value
+is the same, and the sizes even match the game's byte for byte (only the key order differs).
+
+```powershell
+cargo run -p midas-cli -- sync
+cargo run -p midas-cli -- sync --write
+```
+
+**Try it yourself**
+1. In `merge_tables`, change `merge(out.get(&id).unwrap_or(rec), rec)` back to cloning single records, and run
+   `cargo test sync_two_files`. Why does the second sync find a change?
+2. Add `--min-share 0.5` to `midas sync` to set the "same auction house" share, and pass it down to `compare`.
+3. `write_value` sorts keys; the game doesn't. Why is sorting useful for us, even though the game ignores order?

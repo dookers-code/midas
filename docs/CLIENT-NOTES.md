@@ -16,6 +16,10 @@ Items marked *(verified)* were confirmed in the running game.
 ## Auction houses
 - Faction AHs are shared by every city of the faction; Gadgetzan / Everlook / Booty Bay are one shared Neutral AH *(verified:
   Stormwind ≈ 250k auctions vs Gadgetzan ≈ 46k)*. The AH cut is 5% (faction) / 15% (neutral): an estimate used in the UI.
+- **Different server IDs can share one auction house.** Servers 6923 (Wooker) and 6933 (Fookie) give different AH keys
+  (`6923|1|Alliance`, `6933|1|Alliance`), but full scans 22 minutes apart had the identical lowest price on 64% of
+  2,424 items above 10s, gear at odd prices included (2026-12-15). Treat them as one AH; `midas sync` detects this
+  from the scans rather than trusting the key.
 - **Full scan**: `ReplicateItems()` has a cooldown of about 15 minutes per AH *(verified: worked at 16 min)*. A second request
   inside the window gets **no answer at all** (no error). The result event `REPLICATE_ITEM_LIST_UPDATE` fires many times,
   so process once, not per event *(verified; handling it per event froze the game)*.
