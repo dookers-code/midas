@@ -72,6 +72,7 @@ _G.CreateFrame = function(kind, _, parent, template)
   return f
 end
 _G.UIParent = newFrame()
+_G.CreateFont = function(name) local f = newFrame(); _G[name] = f; return f end
 _G.GameTooltip, _G.ItemRefTooltip = newFrame(), newFrame()
 _G.UISpecialFrames, _G.SlashCmdList = {}, {}
 _G.tinsert = table.insert
@@ -516,7 +517,7 @@ if cp and cp.list then
   check("summary counts recipes and today's profitable ones", cp.summary:GetText():find("4 recipes", 1, true) ~= nil
     and cp.summary:GetText():find("2 profitable today", 1, true) ~= nil)
   local row = cp.list.rows[1]
-  check("first row shows its name and a green profit today", row.cells[1]:GetText() == "Flask" and row.cells[2]:GetText():find("|cff55ff55", 1, true))
+  check("first row shows its name and a green profit today", row.cells[1]:GetText() == "Flask" and row.cells[2]:GetText():find("|cff3fb27f", 1, true))
   check("the first recipe is selected and shown on the right", cp.selected == 1 and cp.detail.title:GetText() == "Flask")
   local function detailText()
     local t = {}
@@ -562,7 +563,7 @@ if cp and cp.list then
   end
   local r10 = itemRow(10)
   check("reagent rows say how many are needed", r10 and r10.name:GetText():find("10x", 1, true) ~= nil)
-  check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff55ff55", 1, true) ~= nil)
+  check("a lowest price under the max is green", r10 and r10.info:GetText():find("|cff3fb27f", 1, true) ~= nil)
   try("click Peacebloom", r10._scripts.OnClick, r10)
   check("the quantity box is filled with what's needed", sp.qtyBox:GetText() == "10")
   check("the list line says the need, the usual price and the break-even", sp.planLine:GetText():find("Need 10 more", 1, true) ~= nil
@@ -578,7 +579,7 @@ if cp and cp.list then
   local r11 = itemRow(11)
   try("click item 11", r11._scripts.OnClick, r11)
   check("pricier than usual but still profitable: a yellow note, not a stop",
-    sp.buyText:GetText():find("Pricier than usual", 1, true) ~= nil and sp.buyText:GetText():find("|cffffd100", 1, true) ~= nil)
+    sp.buyText:GetText():find("Pricier than usual", 1, true) ~= nil and sp.buyText:GetText():find("|cffe0b44a", 1, true) ~= nil)
   -- ...and over break-even = red, the craft would lose money
   it11.limit = 1200
   try("click item 11 again", r11._scripts.OnClick, r11)
@@ -702,7 +703,7 @@ if cp and cp.list and qw then
   -- Flask x2: 10 of item 10, 4 of item 11; Snack x3: 3 of item 10
   check("reagents added up across recipes", r[10].need == 13 and r[11].need == 4)
   check("what's in the bags comes off", r[10].have == 5 and r[10].buy == 8)
-  check("totals are shown", qw.totalsR:GetText():find("|cff55ff55+", 1, true) ~= nil)
+  check("totals are shown", qw.totalsR:GetText():find("|cff3fb27f+", 1, true) ~= nil)
 
   -- + and -, then a finished craft counts down
   try("+ on Flask", qw.entries.rows[1].plus._scripts.OnClick, qw.entries.rows[1].plus)
@@ -736,14 +737,14 @@ if pp and pp.postBtn then
   if brow then try("select the crafted item", brow._scripts.OnClick, brow) end
   pump(clock + 30)
   check("Post shows the break-even first, then what it costs to craft",
-    pp.craftInfo:GetText():find("^|cffffd100Break%-even") ~= nil and pp.craftInfo:GetText():find("crafted", 1, true) ~= nil)
+    pp.craftInfo:GetText():find("^|cffe0b44aBreak%-even") ~= nil and pp.craftInfo:GetText():find("crafted", 1, true) ~= nil)
   pp.qtyBox:SetText("10"); pp.priceBox:SetText("5s")      -- 5s each: under the ~15.8s break-even
   check("a price under the crafting cost gets a warning", pp.warn:GetText():find("Under what it costs you to craft", 1, true) ~= nil)
   check("the cost block adds profit vs craft cost (negative here)", (pp.CalcText()):find("Craft profit", 1, true) ~= nil
-    and select(2, pp.CalcText()):find("|cffff6666-", 1, true) ~= nil)
+    and select(2, pp.CalcText()):find("|cffe66767-", 1, true) ~= nil)
   pp.priceBox:SetText("20s")
   check("over break-even: no craft warning, and a green profit", not pp.warn:GetText():find("Under what it costs", 1, true)
-    and select(2, pp.CalcText()):find("|cff55ff55", 1, true) ~= nil)
+    and select(2, pp.CalcText()):find("|cff3fb27f", 1, true) ~= nil)
   MidasDB.recipes = nil
   try("select it again", brow._scripts.OnClick, brow)
   check("an item you don't craft shows no craft line", pp.craftInfo:GetText() == "" and not (pp.CalcText()):find("Craft profit", 1, true))

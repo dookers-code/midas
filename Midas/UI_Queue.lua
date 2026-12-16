@@ -14,10 +14,11 @@ local function itemName(id)
   return (ns.ItemName and ns.ItemName(id)) or (MidasDB.names and MidasDB.names[id]) or ("item " .. tostring(id))
 end
 
-local function signed(v)
+local function signed(v, short)
   if v == nil then return "|cff999999?|r" end
-  if v >= 0 then return "|cff55ff55+" .. ns.Money(v) .. "|r" end
-  return "|cffff6666-|r" .. ns.Money(-v)
+  local m = short and ns.MoneyShort or ns.Money
+  if v >= 0 then return "|cff3fb27f+" .. m(v) .. "|r" end
+  return "|cffe66767-|r" .. m(-v)
 end
 
 local function summary()
@@ -58,7 +59,7 @@ ns.OnQueueChanged = function()
 end
 
 local function build()
-  local f = UI.Box(UIParent, "MidasQueueFrame", 0.04, 0.04, 0.06, 0.97)
+  local f = UI.Box(UIParent, "MidasQueueFrame", "bg", 0.98)
   f:SetSize(W, H)
   f:SetPoint("CENTER", 420, 0)
   f:SetFrameStrata("HIGH")
@@ -115,7 +116,7 @@ local function build()
       else
         row.name:SetText(d.e.name)
         -- profit today for all of this entry's crafts
-        row.profit:SetText(d.e.now and signed(d.e.now * d.n) or "|cff999999?|r")
+        row.profit:SetText(d.e.now and signed(d.e.now * d.n, true) or "|cff999999?|r")
       end
       row.count:SetText(tostring(d.n))
     end,
@@ -156,13 +157,13 @@ local function build()
       row.data = d
       row.name:SetText(itemName(d.id) .. (d.vendor and "  |cff88ccffvendor|r" or ""))
       row.need:SetText(tostring(d.need))
-      row.have:SetText((d.have >= d.need and "|cff55ff55" or "") .. d.have .. (d.have >= d.need and "|r" or ""))
-      row.buy:SetText(d.buy > 0 and ("|cffffd100" .. d.buy .. "|r") or "|cff55ff55-|r")
+      row.have:SetText((d.have >= d.need and "|cff3fb27f" or "") .. d.have .. (d.have >= d.need and "|r" or ""))
+      row.buy:SetText(d.buy > 0 and ("|cffe0b44a" .. d.buy .. "|r") or "|cff3fb27f-|r")
       if d.today then
         local over = d.usual and d.today > d.usual + 0.5
-        row.price:SetText((over and "|cffffaa00" or "|cff55ff55") .. ns.Money(d.today) .. "|r")
+        row.price:SetText((over and "|cffffaa00" or "|cff3fb27f") .. ns.MoneyShort(d.today) .. "|r")
       else
-        row.price:SetText("|cffff6666no price|r")
+        row.price:SetText("|cffe66767no price|r")
       end
     end,
   })

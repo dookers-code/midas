@@ -293,23 +293,30 @@ local COIN = {
 
 -- 123456 -> "12<gold icon> 34<silver icon> 56<copper icon>", or "12g 34s 56c" in colour when the
 -- "moneyIcons" setting is off. (Edit boxes use ns.Post.FormatPlain instead: icons can't be typed.)
-function ns.Money(c)
+local function money(c, short)
   if not c then return "?" end
   c = math.floor(c + 0.5)
+  if short and c >= 10000 then c = math.floor(c / 100 + 0.5) * 100 end   -- to the nearest silver
   local g, s, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
   local icons = ns.S and ns.S("moneyIcons")
+  local G, S, Cc = "|cffffd100g|r", "|cffc0c0c0s|r", "|cffeda55fc|r"
+  if icons then G, S, Cc = COIN.g, COIN.s, COIN.c end
   local out = {}
-  if icons then
-    if g > 0 then out[#out + 1] = g .. COIN.g end
-    if g > 0 or s > 0 then out[#out + 1] = s .. COIN.s end
-    out[#out + 1] = cp .. COIN.c
-  else
-    if g > 0 then out[#out + 1] = g .. "|cffffd100g|r" end
-    if g > 0 or s > 0 then out[#out + 1] = s .. "|cffc0c0c0s|r" end
-    out[#out + 1] = cp .. "|cffeda55fc|r"
+  if g > 0 then out[#out + 1] = g .. G end
+  if short and g > 0 then   -- 11g 24s, 9700g: no copper, and no "0s"
+    if s > 0 then out[#out + 1] = s .. S end
+    return table.concat(out, " ")
   end
+  if g > 0 or s > 0 then out[#out + 1] = s .. S end
+  out[#out + 1] = cp .. Cc
   return table.concat(out, " ")
 end
+
+-- Exact: 11g 24s 9c. For prices you act on (post price, purchase cost, detail panes, tooltips).
+function ns.Money(c) return money(c, false) end
+
+-- Short, for lists: from 1g up, rounded to the silver (11g 24s; 9700g). Under 1g it is exact.
+function ns.MoneyShort(c) return money(c, true) end
 
 function ns.Ago(t)
   local d = time() - t

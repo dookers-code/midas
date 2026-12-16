@@ -16,9 +16,10 @@ local UI = S.ns.UI
 
 local PANEL_W, PANEL_H = 760, 462   -- the content area: 780 x 540 window, less borders, title and tabs
 
-local FONT = {   -- per-character width and line height, rough
-  GameFontHighlightSmall = { 5.2, 10 }, GameFontNormalSmall = { 5.2, 10 }, GameFontDisableSmall = { 5.2, 10 },
-  GameFontNormalLarge = { 8, 16 }, GameFontHighlightLarge = { 8, 16 },
+local FONT = {   -- per-character width and line height, rough (Arial Narrow, UI.lua's font objects)
+  MidasFont = { 5.8, 16 }, MidasFontAccent = { 5.8, 16 }, MidasFontMuted = { 5.8, 16 },
+  MidasFontSmall = { 5, 14 }, MidasFontAccentSmall = { 5, 14 }, MidasFontMutedSmall = { 5, 14 },
+  MidasFontLarge = { 7.5, 20 }, MidasFontLargeText = { 7.5, 20 },
 }
 local function plain(s) return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "WW")) end
 

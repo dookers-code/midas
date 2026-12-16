@@ -78,7 +78,7 @@ function ns.GroupMenu(anchor, ids, queryText)
       entries[#entries + 1] = { text = ("Save search to %s"):format(g.name), value = { g = g, kind = "query" } }
     end
   end
-  entries[#entries + 1] = { text = "|cff55ff55New group from these items...|r", value = { kind = "new" } }
+  entries[#entries + 1] = { text = "|cff3fb27fNew group from these items...|r", value = { kind = "new" } }
   UI.Menu(anchor, entries, function(v)
     if v.kind == "new" then
       newGroup(function(g) report(("Added %d items to %s."):format(G.AddItems(g, ids), g.name)); ns.OnGroupsChanged() end)
@@ -102,7 +102,7 @@ local function updatePickerButtons()
 end
 
 local function buildPicker()
-  picker = UI.Box(UIParent, "MidasBagPicker", 0.05, 0.05, 0.07, 0.99)
+  picker = UI.Box(UIParent, "MidasBagPicker", "surface", 0.99)
   picker:SetFrameStrata("FULLSCREEN_DIALOG")
   picker:SetSize(460, 460)
   picker:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
@@ -241,7 +241,7 @@ UI.RegisterPanel("groups", "Groups", function(f)
     build = function(row)
       row.bg = row:CreateTexture(nil, "BACKGROUND")
       row.bg:SetAllPoints()
-      row.bg:SetColorTexture(1, 0.82, 0, 0.18)
+      row.bg:SetColorTexture(unpack(UI.SELECTED))
       row.text = UI.Text(row, "", "GameFontHighlight")
       row.text:SetPoint("LEFT", 8, 0)
       row.text:SetWidth(190)
@@ -358,7 +358,7 @@ UI.RegisterPanel("groups", "Groups", function(f)
       else
         row.itemID = nil
         row.icon:SetTexture(nil)
-        row.text:SetText("|cffffd100search:|r " .. d.e.text)
+        row.text:SetText("|cffe0b44asearch:|r " .. d.e.text)
         row.tag:SetText(("|cff999999%d matches|r"):format(d.matches or 0))
       end
     end,

@@ -190,8 +190,16 @@ items leaving the bags (polling), because the return value and events are not re
 ### The UI toolkit (`UI.lua`)
 No Blizzard scroll templates: `UI.List` is a virtual list (a few row buttons + an offset, mouse wheel scrolling,
 a thin scrollbar). Also `UI.Menu` (popup list), `UI.Prompt` (text input dialog), `UI.Confirm` (warning dialog),
-`UI.Box`, `UI.Button`, `UI.EditBox`, `UI.Text`. Panels register with `UI.RegisterPanel(key, label, build, onShow, tick)`
+`UI.Box`, `UI.Button`, `UI.EditBox`, `UI.Check`, `UI.Tab`, `UI.Text`. Panels register with `UI.RegisterPanel(key, label, build, onShow, tick)`
 and build lazily. The main window can **dock** into another frame (`UI.Dock/Undock`), which is how the AH tab works.
+
+**The look** matches the desktop app (#21): `UI.C` is the app's dark palette (`tools/portal.html` `:root`), and
+`UI.SELECTED` is a selected row. The font is Arial Narrow (`Fonts\\ARIALN.TTF`, in every client), as the font objects
+`MidasFont*`. `UI.Text` swaps the game's template names for them (`GameFontNormal` becomes the gold `MidasFontAccent`),
+so panels still say which role a text has. Buttons are flat (no `UIPanelButtonTemplate`); `UI.Primary(button)` marks
+a tab's main action in gold. Tabs are text with a gold underline. Lists show **short money** (`ns.MoneyShort`: from 1g
+up, rounded to the silver, so 11g 24s), and detail panes, totals, the post price and purchase costs stay exact
+(`ns.Money`).
 
 ## Tests (`tests/`)
 | File | Covers |

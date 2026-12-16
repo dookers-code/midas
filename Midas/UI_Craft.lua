@@ -16,15 +16,16 @@ local COLUMNS = {   -- key (sort), label, x, width, justify
   { "profit", "At market", 322, 84, "RIGHT" },
   { nil, "", 408, 14, "CENTER" },
 }
-local MARK = { bad = "|cffff4444!|r", warn = "|cffffaa00!|r", good = "|cff55ff55+|r" }
-local WARN_COLOR = { bad = "|cffff6666", warn = "|cffffcc44", good = "|cff66ff66" }
+local MARK = { bad = "|cffff4444!|r", warn = "|cffffaa00!|r", good = "|cff3fb27f+|r" }
+local WARN_COLOR = { bad = "|cffe66767", warn = "|cffffcc44", good = "|cff66ff66" }
 
 local function myGUID() return UnitGUID and UnitGUID("player") end
 
-local function signed(v)
+local function signed(v, short)
   if v == nil then return "|cff999999?|r" end
-  if v >= 0 then return "|cff55ff55+" .. ns.Money(v) .. "|r" end
-  return "|cffff6666-|r" .. ns.Money(-v)
+  local m = short and ns.MoneyShort or ns.Money
+  if v >= 0 then return "|cff3fb27f+" .. m(v) .. "|r" end
+  return "|cffe66767-|r" .. m(-v)
 end
 
 local function itemName(id)
@@ -52,9 +53,9 @@ local function showDetail(e)
     return
   end
   d.title:SetText(e.name)
-  d.sub:SetText(e.prof .. (e.recipe.learned and "" or "  |cffff6666not known yet|r"))
+  d.sub:SetText(e.prof .. (e.recipe.learned and "" or "  |cffe66767not known yet|r"))
 
-  local H = "|cffffd100"
+  local H = "|cffe0b44a"
   -- each reagent at TODAY's price (right; green at or under its usual price, orange over), usual price beside it
   local lines = { { H .. "Buy|r  |cff999999today, each|r" } }
   for _, p in ipairs(e.parts) do
@@ -63,9 +64,9 @@ local function showDetail(e)
     elseif p.each and p.today and math.abs(p.today - p.each) >= 1 then
       note = "  |cff999999usually " .. ns.Money(p.each) .. "|r"
     else note = "" end
-    local right = "|cffff6666no price|r"
+    local right = "|cffe66767no price|r"
     if p.today then
-      right = ((p.each and p.today > p.each + 0.5) and "|cffffaa00" or "|cff55ff55") .. ns.Money(p.today) .. "|r"
+      right = ((p.each and p.today > p.each + 0.5) and "|cffffaa00" or "|cff3fb27f") .. ns.Money(p.today) .. "|r"
     end
     lines[#lines + 1] = { ("%dx %s%s"):format(p.q, itemName(p.id), note), right }
   end
@@ -126,7 +127,7 @@ local function refresh()
     -- when the prices were last updated: the newest scan of this AH, so it's clear how fresh the numbers are
     local last = key and MidasDB.lastScan and MidasDB.lastScan[key]
     local newest = last and math.max(last.full or 0, last.quick or 0) or 0
-    panel.summary:SetText(("%d recipes, |cff55ff55%d profitable today|r  |cff999999%s prices, scanned %s|r"):format(
+    panel.summary:SetText(("%d recipes, |cff3fb27f%d profitable today|r  |cff999999%s prices, scanned %s|r"):format(
       #rows, good, key and ns.AHLabel(key) or "no", newest > 0 and ns.Ago(newest) or "never"))
   end
   panel.profBtn:SetText((panel.prof or "All professions") .. " v")
@@ -162,9 +163,8 @@ UI.RegisterPanel("craft", "Craft", function(f)
   -- top bar
   panel.profBtn = UI.Button(f, "All professions v", 150, 22, function(self) pickProfession(self) end)
   panel.profBtn:SetPoint("TOPLEFT", 10, -10)
-  panel.known = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-  panel.known:SetPoint("LEFT", panel.profBtn, "RIGHT", 10, 0)
-  panel.known:SetSize(24, 24)
+  panel.known = UI.Check(f)
+  panel.known:SetPoint("LEFT", panel.profBtn, "RIGHT", 12, 0)
   panel.known:SetChecked(true)
   panel.known:SetScript("OnClick", function(self) panel.knownOnly = self:GetChecked() and true or false; refresh() end)
   local kl = UI.Text(f, "Known only", "GameFontNormal")
@@ -210,7 +210,7 @@ UI.RegisterPanel("craft", "Craft", function(f)
     build = function(row)
       row.sel = row:CreateTexture(nil, "BACKGROUND")
       row.sel:SetAllPoints()
-      row.sel:SetColorTexture(1, 0.82, 0, 0.15)
+      row.sel:SetColorTexture(unpack(UI.SELECTED))
       row.cells = {}
       for i, c in ipairs(COLUMNS) do
         local fs = UI.Text(row, "", "GameFontHighlight")
@@ -236,14 +236,14 @@ UI.RegisterPanel("craft", "Craft", function(f)
       row.data = d
       row.sel:SetShown(d.id == panel.selected)
       row.cells[1]:SetText((d.recipe.learned and "" or "|cff999999") .. d.name)
-      row.cells[2]:SetText(signed(d.now))
-      row.cells[3]:SetText(signed(d.profit))
+      row.cells[2]:SetText(signed(d.now, true))
+      row.cells[3]:SetText(signed(d.profit, true))
       row.cells[4]:SetText(d.flag and MARK[d.flag] or "")
     end,
   })
 
   -- the detail pane
-  local det = UI.Box(f, nil, 0.03, 0.03, 0.05, 0.9)
+  local det = UI.Box(f, nil, "bg")
   det:SetPoint("TOPLEFT", LIST_W + 14, -40)
   det:SetPoint("BOTTOMRIGHT", -6, 6)
   panel.detail = det

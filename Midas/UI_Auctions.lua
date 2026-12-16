@@ -9,8 +9,8 @@ local refreshReposts
 
 -- Advice per auction (Post.RepostAdvice): what to do first goes at the top.
 local ORDER = { repost = 0, wait = 1, leave = 2, unknown = 3, lowest = 4, sold = 5 }
-local COLOR = { repost = "|cffff7744", wait = "|cffffd100", leave = "|cffaaaaaa", unknown = "|cff999999",
-  lowest = "|cff55ff55", sold = "|cff999999" }
+local COLOR = { repost = "|cffff7744", wait = "|cffe0b44a", leave = "|cffaaaaaa", unknown = "|cff999999",
+  lowest = "|cff3fb27f", sold = "|cff999999" }
 
 local function listOwned()
   local out = {}
@@ -77,7 +77,7 @@ function refreshReposts()
   local parts = {}
   for _, e in ipairs(list) do
     parts[#parts + 1] = ("%s x%d %s"):format(ns.ItemName(e.id) or ("item:" .. e.id), e.qty,
-      e.have > 0 and "|cff55ff55(in bags)|r" or "|cff999999(in the mailbox)|r")
+      e.have > 0 and "|cff3fb27f(in bags)|r" or "|cff999999(in the mailbox)|r")
   end
   panel.repostText:SetText("|cffff7744To repost:|r " .. table.concat(parts, ",  "))
   panel.repostBtn:SetEnabled(list[1].have > 0 and ns.IsAHOpen())
@@ -98,7 +98,7 @@ local function refresh()
   panel.list:SetData(panel.data, true)
   local n = {}
   for _, d in ipairs(panel.data) do n[d.advice.verdict] = (n[d.advice.verdict] or 0) + 1 end
-  panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffffd100%d waiting out a dump|r,  %d fine as they are,  %d sold"):format(
+  panel.summary:SetText(("%d auctions:  |cffff7744%d to repost|r,  |cffe0b44a%d waiting out a dump|r,  %d fine as they are,  %d sold"):format(
     #panel.data, n.repost or 0, n.wait or 0, (n.leave or 0) + (n.lowest or 0), n.sold or 0))
   panel.info:SetShown(not ns.IsAHOpen())
   refreshReposts()
@@ -173,8 +173,8 @@ UI.RegisterPanel("auctions", "My auctions", function(f)
       row.auctionID = d.auctionID
       row.name:SetText(d.link or ns.ItemName(d.id or 0) or ("item:" .. tostring(d.id)))
       row.qty:SetText(tostring(d.qty))
-      row.price:SetText(d.advice.verdict == "sold" and "|cff999999sold|r" or ns.Money(d.price))
-      row.market:SetText(d.market and ns.Money(d.market) or "?")
+      row.price:SetText(d.advice.verdict == "sold" and "|cff999999sold|r" or ns.MoneyShort(d.price))
+      row.market:SetText(d.market and ns.MoneyShort(d.market) or "?")
       row.status:SetText((COLOR[d.advice.verdict] or "") .. d.advice.short .. "|r")
       row.cancel:SetEnabled(d.advice.verdict ~= "sold" and ns.IsAHOpen())
     end,

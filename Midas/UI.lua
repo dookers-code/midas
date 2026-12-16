@@ -10,43 +10,176 @@ local BACKDROP = {
   edgeFile = "Interface\\Buttons\\WHITE8x8",
   edgeSize = 1,
 }
+local BACKDROP_TEMPLATE = BackdropTemplateMixin and "BackdropTemplate" or nil
 
+-- The desktop app's dark palette (tools/portal.html :root), so the addon and the app look like one product.
+UI.C = {
+  bg = { 0.071, 0.071, 0.067 },       -- #121211
+  surface = { 0.102, 0.102, 0.098 },  -- #1a1a19
+  surface2 = { 0.137, 0.137, 0.129 }, -- #232321
+  line = { 0.2, 0.2, 0.184 },         -- #33332f
+  text = { 0.941, 0.937, 0.925 },     -- #f0efec
+  text2 = { 0.765, 0.761, 0.718 },    -- #c3c2b7
+  muted = { 0.553, 0.549, 0.518 },    -- #8d8c84
+  accent = { 0.878, 0.706, 0.29 },    -- #e0b44a
+}
+local C = UI.C
+UI.SELECTED = { C.accent[1], C.accent[2], C.accent[3], 0.18 }   -- a selected list row
+
+-- Fonts: Arial Narrow (ships with every client) instead of the game's Friz Quadrata. UI.Text takes the
+-- game's template names and swaps in these, so panels keep saying "GameFontNormal" for a heading colour.
+UI.FONT_FILE = "Fonts\\ARIALN.TTF"
+local FONTS = {   -- name, size, colour, the game template it replaces
+  { "MidasFont", 14, "text", "GameFontHighlight" },
+  { "MidasFontAccent", 14, "accent", "GameFontNormal" },
+  { "MidasFontSmall", 12, "text2", "GameFontHighlightSmall" },
+  { "MidasFontAccentSmall", 12, "accent", "GameFontNormalSmall" },
+  { "MidasFontMuted", 14, "muted", "GameFontDisable" },
+  { "MidasFontMutedSmall", 12, "muted", "GameFontDisableSmall" },
+  { "MidasFontLarge", 18, "accent", "GameFontNormalLarge" },
+  { "MidasFontLargeText", 18, "text", "GameFontHighlightLarge" },
+}
+UI.FONT_FOR = {}
+for _, f in ipairs(FONTS) do
+  local name, size, colour, replaces = f[1], f[2], f[3], f[4]
+  if CreateFont then
+    local font = CreateFont(name)
+    font:SetFont(UI.FONT_FILE, size, "")
+    font:SetTextColor(C[colour][1], C[colour][2], C[colour][3])
+    font:SetShadowOffset(1, -1)
+    font:SetShadowColor(0, 0, 0, 0.6)
+  end
+  UI.FONT_FOR[replaces] = name
+end
+function UI.Font(template) return UI.FONT_FOR[template or "GameFontHighlight"] or template end
+
+-- A flat box. r may name a palette colour instead ("surface"; then g is the alpha).
 function UI.Box(parent, name, r, g, b, a)
-  local f = CreateFrame("Frame", name, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  if type(r) == "string" then
+    local c = C[r]
+    r, g, b, a = c[1], c[2], c[3], g or 1
+  end
+  local f = CreateFrame("Frame", name, parent, BACKDROP_TEMPLATE)
   if f.SetBackdrop then
     f:SetBackdrop(BACKDROP)
-    f:SetBackdropColor(r or 0.06, g or 0.06, b or 0.08, a or 0.95)
-    f:SetBackdropBorderColor(0, 0, 0, 1)
+    f:SetBackdropColor(r or C.surface[1], g or C.surface[2], b or C.surface[3], a or 0.95)
+    f:SetBackdropBorderColor(C.line[1], C.line[2], C.line[3], 1)
   else
     local bg = f:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
-    bg:SetColorTexture(r or 0.06, g or 0.06, b or 0.08, a or 0.95)
+    bg:SetColorTexture(r or C.surface[1], g or C.surface[2], b or C.surface[3], a or 0.95)
   end
   return f
 end
 
 function UI.Text(parent, text, template)
-  local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlight")
+  local fs = parent:CreateFontString(nil, "OVERLAY", UI.Font(template))
   fs:SetText(text or "")
   fs:SetJustifyH("LEFT")
   return fs
 end
 
+local function setBorder(f, c, a)
+  if f.SetBackdropBorderColor then f:SetBackdropBorderColor(c[1], c[2], c[3], a or 1) end
+end
+
+-- Flat button: dark fill, thin border, a faint gold wash on hover. UI.Primary() marks a tab's main action.
 function UI.Button(parent, text, w, h, onClick)
-  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  local b = CreateFrame("Button", nil, parent, BACKDROP_TEMPLATE)
   b:SetSize(w or 100, h or 22)
+  if b.SetBackdrop then
+    b:SetBackdrop(BACKDROP)
+    b:SetBackdropColor(C.surface2[1], C.surface2[2], C.surface2[3], 1)
+    setBorder(b, C.line)
+  end
+  local fs = b:CreateFontString(nil, "OVERLAY")
+  fs:SetPoint("LEFT", 4, 0)
+  fs:SetPoint("RIGHT", -4, 0)
+  b:SetFontString(fs)
+  b:SetNormalFontObject("MidasFont")
+  b:SetHighlightFontObject("MidasFont")
+  b:SetDisabledFontObject("MidasFontMuted")
+  b:SetPushedTextOffset(0, -1)
+  local hl = b:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetPoint("TOPLEFT", 1, -1)
+  hl:SetPoint("BOTTOMRIGHT", -1, 1)
+  hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.14)
   b:SetText(text or "")
   if onClick then b:SetScript("OnClick", onClick) end
   return b
 end
 
+-- The main action of a tab (Full scan, Buy, Post): gold text and border, dimmed while disabled.
+function UI.Primary(b)
+  b:SetNormalFontObject("MidasFontAccent")
+  b:SetHighlightFontObject("MidasFontAccent")
+  local function state() setBorder(b, b:IsEnabled() and C.accent or C.line) end
+  b:HookScript("OnEnable", state)
+  b:HookScript("OnDisable", state)
+  state()
+  return b
+end
+
 function UI.EditBox(parent, w, h)
-  local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+  local e = CreateFrame("EditBox", nil, parent, BACKDROP_TEMPLATE)
   e:SetSize(w or 120, h or 20)
+  if e.SetBackdrop then
+    e:SetBackdrop(BACKDROP)
+    e:SetBackdropColor(C.bg[1], C.bg[2], C.bg[3], 1)
+    setBorder(e, C.line)
+  end
+  e:SetFontObject("MidasFont")
+  e:SetTextInsets(6, 6, 0, 0)
   e:SetAutoFocus(false)
   e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
   e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  e:HookScript("OnEditFocusGained", function(self) setBorder(self, C.accent) end)
+  e:HookScript("OnEditFocusLost", function(self) setBorder(self, C.line) end)
   return e
+end
+
+-- Flat checkbox (16 px square; a gold square inside when ticked). Put its label to the right of it.
+function UI.Check(parent)
+  local c = CreateFrame("CheckButton", nil, parent, BACKDROP_TEMPLATE)
+  c:SetSize(16, 16)
+  if c.SetBackdrop then
+    c:SetBackdrop(BACKDROP)
+    c:SetBackdropColor(C.bg[1], C.bg[2], C.bg[3], 1)
+    setBorder(c, C.line)
+  end
+  local tick = c:CreateTexture(nil, "ARTWORK")
+  tick:SetPoint("TOPLEFT", 3, -3)
+  tick:SetPoint("BOTTOMRIGHT", -3, 3)
+  tick:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+  c:SetCheckedTexture(tick)
+  local hl = c:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  hl:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.2)
+  return c
+end
+
+-- A window tab: plain text, a gold underline when selected.
+function UI.Tab(parent, text, onClick)
+  local t = CreateFrame("Button", nil, parent)
+  t:SetHeight(26)
+  local fs = t:CreateFontString(nil, "OVERLAY")
+  fs:SetPoint("CENTER", 0, 1)
+  t:SetFontString(fs)
+  t:SetNormalFontObject("MidasFontMuted")
+  t:SetHighlightFontObject("MidasFont")
+  t:SetText(text)
+  local line = t:CreateTexture(nil, "ARTWORK")
+  line:SetPoint("BOTTOMLEFT", 6, 0)
+  line:SetPoint("BOTTOMRIGHT", -6, 0)
+  line:SetHeight(2)
+  line:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+  line:Hide()
+  function t:SetSelected(on)
+    line:SetShown(on)
+    self:SetNormalFontObject(on and "MidasFont" or "MidasFontMuted")
+  end
+  t:SetScript("OnClick", onClick)
+  return t
 end
 
 -- Scrolling list without Blizzard scroll templates: a fixed set of row buttons plus a data offset.
@@ -76,10 +209,10 @@ function UI.List(parent, opts)
   track:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
   track:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
   track:SetWidth(8)
-  track:SetColorTexture(1, 1, 1, 0.05)
+  track:SetColorTexture(1, 1, 1, 0.04)
   local thumb = parent:CreateTexture(nil, "OVERLAY")
   thumb:SetWidth(8)
-  thumb:SetColorTexture(1, 0.82, 0, 0.5)
+  thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.55)
   list.thumb, list.track = thumb, track
 
   local function visible()
@@ -137,7 +270,7 @@ end
 function UI.Menu(anchor, entries, onPick)
   local m = UI._menu
   if not m then
-    m = UI.Box(UIParent, nil, 0.05, 0.05, 0.07, 0.98)
+    m = UI.Box(UIParent, nil, "surface2", 0.98)
     m:SetFrameStrata("FULLSCREEN_DIALOG")
     m:SetClampedToScreen(true)
     m:Hide()
@@ -178,7 +311,7 @@ end
 function UI.Prompt(opts, onAccept)
   local p = UI._prompt
   if not p then
-    p = UI.Box(UIParent, "MidasPrompt", 0.05, 0.05, 0.07, 0.99)
+    p = UI.Box(UIParent, "MidasPrompt", "surface", 0.99)
     p:SetFrameStrata("FULLSCREEN_DIALOG")
     p:SetSize(480, 230)
     p:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
@@ -189,14 +322,14 @@ function UI.Prompt(opts, onAccept)
     p.hint:SetPoint("TOPLEFT", 14, -38)
     p.hint:SetWidth(452)
     p.hint:SetTextColor(0.7, 0.7, 0.7)
-    local boxBg = UI.Box(p, nil, 0.02, 0.02, 0.03, 1)
+    local boxBg = UI.Box(p, nil, "bg")
     boxBg:SetPoint("TOPLEFT", 14, -72)
     boxBg:SetPoint("BOTTOMRIGHT", -14, 46)
     p.boxBg = boxBg
     p.edit = CreateFrame("EditBox", nil, boxBg)
     p.edit:SetPoint("TOPLEFT", 6, -6)
     p.edit:SetPoint("BOTTOMRIGHT", -6, 6)
-    p.edit:SetFontObject("ChatFontNormal")
+    p.edit:SetFontObject("MidasFont")
     p.edit:SetAutoFocus(false)
     p.edit:SetScript("OnEscapePressed", function() p:Hide() end)
     p.ok = UI.Button(p, "OK", 90, 24, function()
@@ -231,7 +364,7 @@ end
 function UI.Confirm(opts, onAccept)
   local c = UI._confirm
   if not c then
-    c = UI.Box(UIParent, "MidasConfirm", 0.08, 0.05, 0.05, 0.99)
+    c = UI.Box(UIParent, "MidasConfirm", "surface", 0.99)
     c:SetFrameStrata("FULLSCREEN_DIALOG")
     c:SetWidth(500)
     c:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
@@ -280,9 +413,7 @@ function UI.Select(key)
   if not frame then return end
   for k, p in pairs(UI.panels) do
     if p.frame then p.frame:SetShown(k == key) end
-    if p.tab then
-      if k == key then p.tab:Disable() else p.tab:Enable() end
-    end
+    if p.tab then p.tab:SetSelected(k == key) end
   end
   local p = UI.panels[key]
   if not p then return end
@@ -317,10 +448,13 @@ local function placeTabs(tabY)
       x = x + step
     end
   end
+  frame.tabLine:ClearAllPoints()
+  frame.tabLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, tabY - 26)
+  frame.tabLine:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, tabY - 26)
 end
 
 local function build()
-  frame = UI.Box(UIParent, "MidasFrame", 0.04, 0.04, 0.06, 0.97)
+  frame = UI.Box(UIParent, "MidasFrame", "bg", 0.98)
   frame:SetSize(WIDTH, HEIGHT)
   frame:SetFrameStrata("HIGH")
   frame:SetMovable(true)
@@ -329,7 +463,7 @@ local function build()
   local pos = MidasDB.settings and MidasDB.settings.pos
   if pos then frame:SetPoint(pos[1], UIParent, pos[1], pos[2], pos[3]) else frame:SetPoint("CENTER") end
 
-  local title = UI.Text(frame, "|cffffd100Midas|r", "GameFontNormalLarge")
+  local title = UI.Text(frame, "Midas", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 14, -10)
   frame.title = title
 
@@ -347,19 +481,22 @@ local function build()
     MidasDB.settings.pos = { point, x, y }
   end)
 
-  local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", 2, 2)
+  local close = UI.Button(frame, "x", 22, 20, function() frame:Hide() end)
+  close:SetPoint("TOPRIGHT", -8, -8)
   frame.close = close
 
-  local content = UI.Box(frame, nil, 0.08, 0.08, 0.1, 1)
+  local content = UI.Box(frame, nil, "surface")
   content:SetPoint("TOPLEFT", 10, -68)
   content:SetPoint("BOTTOMRIGHT", -10, 10)
   frame.content = content
 
   for _, key in ipairs(UI.order) do
     local p = UI.panels[key]
-    p.tab = UI.Button(frame, p.label, 96, 24, function() UI.Select(key) end)
+    p.tab = UI.Tab(frame, p.label, function() UI.Select(key) end)
   end
+  frame.tabLine = frame:CreateTexture(nil, "ARTWORK")
+  frame.tabLine:SetHeight(1)
+  frame.tabLine:SetColorTexture(C.line[1], C.line[2], C.line[3], 1)
   placeTabs(-38)
 
   -- one-second ticker for panels that show ages / countdowns

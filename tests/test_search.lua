@@ -84,6 +84,12 @@ check("Money icons: no gold shows silver and copper only", ns.Money(3456) == "34
 check("Money icons: small amount is copper only", ns.Money(7) == "7|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t")
 ns.S = nil
 check("Money small", ns.Money(45) == "45|cffeda55fc|r")
+check("MoneyShort: no copper from 1g up", ns.MoneyShort(112449) == "11|cffffd100g|r 24|cffc0c0c0s|r")
+check("MoneyShort: rounds to the nearest silver", ns.MoneyShort(112450) == "11|cffffd100g|r 25|cffc0c0c0s|r")
+check("MoneyShort: no 0s", ns.MoneyShort(97000022) == "9700|cffffd100g|r")
+check("MoneyShort: 99s 99c rounds up to the gold", ns.MoneyShort(199999) == "20|cffffd100g|r")
+check("MoneyShort: exact under 1g", ns.MoneyShort(1275) == "12|cffc0c0c0s|r 75|cffeda55fc|r")
+check("MoneyShort: nil", ns.MoneyShort(nil) == "?")
 
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
