@@ -57,6 +57,74 @@ pub struct MidasDb {
     /// replaces it with this. Kept as a raw JSON value because older files wrote it as a number.
     #[serde(rename = "serverID")]
     pub server_id: Option<serde_json::Value>,
+    /// Character snapshots (`Midas/Chars.lua`): player GUID -> what that character owns.
+    pub chars: HashMap<String, CharRec>,
+}
+
+/// One character's snapshot. Each place (bags, bank, mail, auctions) is as it was the last time the
+/// addon could see it; `seen` says when.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default)]
+pub struct CharRec {
+    pub name: String,
+    /// Server ID from the GUID ("6933").
+    pub server: Option<String>,
+    /// Class file name ("DRUID"), race file name ("NightElf"), "Alliance" / "Horde".
+    pub class: Option<String>,
+    pub race: Option<String>,
+    pub faction: Option<String>,
+    pub level: Option<u32>,
+    /// Gold in copper. `u64`: an unsigned 64-bit integer, so it can't be negative and won't overflow.
+    pub money: u64,
+    /// Gold history, oldest first.
+    pub gold: Vec<GoldSample>,
+    /// Item ID -> how many, per place.
+    pub bags: HashMap<ItemId, u32>,
+    pub bank: HashMap<ItemId, u32>,
+    pub mail: HashMap<ItemId, u32>,
+    /// Gold waiting in the mailbox (copper).
+    #[serde(rename = "mailGold")]
+    pub mail_gold: u64,
+    pub auctions: Vec<OwnedAuction>,
+    pub profs: Vec<Profession>,
+    /// When each place was last read: "bags", "bank", "mail", "auctions" -> Unix seconds.
+    pub seen: HashMap<String, i64>,
+    pub updated: i64,
+    /// Which account folder the file came from ("302628405#2"). Not in the file: `skip` tells serde to
+    /// leave it out when reading and fill it with the default (an empty string); the loader sets it.
+    #[serde(skip)]
+    pub account: String,
+}
+
+/// `{ t = time, m = copper }`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct GoldSample {
+    #[serde(rename = "t")]
+    pub time: i64,
+    #[serde(rename = "m")]
+    pub money: u64,
+}
+
+/// One of your auctions: `{ id, q, p, sold }`. `p` is the game's `buyoutAmount` as given: per item while
+/// a commodity auction is up, the whole sale once it has sold (seen in game, see docs/FEATURES.md).
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct OwnedAuction {
+    pub id: ItemId,
+    #[serde(rename = "q")]
+    pub qty: u32,
+    #[serde(rename = "p")]
+    pub price: u64,
+    pub sold: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Profession {
+    pub name: String,
+    pub rank: Option<u32>,
+    pub max: Option<u32>,
 }
 
 impl MidasDb {
@@ -245,7 +313,25 @@ pub fn load_file(path: &Path) -> Result<MidasDb, LoadError> {
     // `std::fs::read` returns `Result<Vec<u8>, io::Error>`. `map_err` turns its error into our
     // `LoadError::Io`, and `?` returns early with that error if reading failed.
     let source = std::fs::read(path).map_err(|e| LoadError::Io(path.to_path_buf(), e))?;
-    parse(&source, path)
+    let mut db = parse(&source, path)?;
+    let account = account_of(path);
+    // `values_mut()` hands out a mutable reference to each value in turn, so they can be changed in place.
+    for rec in db.chars.values_mut() {
+        rec.account = account.clone();
+    }
+    Ok(db)
+}
+
+/// The account folder a SavedVariables file belongs to: `.../Account/<this>/SavedVariables/Midas.lua`.
+/// Empty if the path isn't laid out like that.
+pub fn account_of(path: &Path) -> String {
+    // `parent()` goes up one folder and returns an `Option` (the root has no parent); `and_then` chains
+    // the next step only if there was one, so any missing step ends as `None` without an `if` at each level.
+    path.parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Run the Lua source of a SavedVariables file and convert its `MidasDB` table.
@@ -387,6 +473,59 @@ MidasDB = {
 "00:41:40 event AUCTION_HOUSE_SHOW",
 },
 ["activeAH"] = "6933|1|Alliance",
+["chars"] = {
+["Player-6933-00AA"] = {
+["name"] = "Goldie",
+["server"] = "6933",
+["class"] = "DRUID",
+["faction"] = "Alliance",
+["level"] = 60,
+["money"] = 7555095,
+["gold"] = {
+{
+["m"] = 0,
+["t"] = 1000,
+},
+{
+["m"] = 7555095,
+["t"] = 5000,
+},
+},
+["bags"] = {
+[2447] = 30,
+},
+["bank"] = {
+},
+["mail"] = {
+[2447] = 3,
+},
+["mailGold"] = 500,
+["auctions"] = {
+{
+["id"] = 2447,
+["q"] = 20,
+["p"] = 47000,
+},
+{
+["id"] = 13510,
+["q"] = 1,
+["p"] = 1100000,
+["sold"] = true,
+},
+},
+["profs"] = {
+{
+["name"] = "Alchemy",
+["rank"] = 300,
+["max"] = 300,
+},
+},
+["seen"] = {
+["bags"] = 5000,
+},
+["updated"] = 5000,
+},
+},
 ["probe"] = {
 ["anything"] = "ignored",
 },
@@ -460,6 +599,34 @@ MidasDB = {
         );
         assert_eq!(s.items[&13510].qty, None);
         assert_eq!(db.last_scan["6933|1|Alliance"].quick_rows, Some(30301.0));
+    }
+
+    #[test]
+    fn character_snapshot_fields() {
+        let db = sample();
+        let c = &db.chars["Player-6933-00AA"];
+        assert_eq!(c.name, "Goldie");
+        assert_eq!((c.level, c.money, c.mail_gold), (Some(60), 7555095, 500));
+        assert_eq!(
+            c.gold[1],
+            GoldSample {
+                time: 5000,
+                money: 7555095
+            }
+        );
+        assert_eq!((c.bags[&2447], c.mail[&2447]), (30, 3));
+        assert!(c.bank.is_empty(), "an empty Lua table is an empty map");
+        assert!(!c.auctions[0].sold && c.auctions[1].sold);
+        assert_eq!(c.profs[0].rank, Some(300));
+        assert_eq!(c.seen["bags"], 5000);
+        assert_eq!(c.account, "", "parse() alone doesn't know the account");
+    }
+
+    #[test]
+    fn account_comes_from_the_folder() {
+        let p = Path::new("D:/wow/WTF/Account/302628405#2/SavedVariables/Midas.lua");
+        assert_eq!(account_of(p), "302628405#2");
+        assert_eq!(account_of(Path::new("Midas.lua")), "");
     }
 
     #[test]

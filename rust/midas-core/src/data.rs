@@ -156,6 +156,16 @@ pub fn merge(dbs: Vec<MidasDb>) -> MidasDb {
         if db.server_id.is_some() {
             out.server_id = db.server_id;
         }
+        // Characters are keyed by GUID, so two accounts never clash; if one ever appears twice, the newer wins.
+        for (guid, rec) in db.chars {
+            let newer = out
+                .chars
+                .get(&guid)
+                .is_none_or(|old| rec.updated > old.updated);
+            if newer {
+                out.chars.insert(guid, rec);
+            }
+        }
     }
     out
 }

@@ -8,6 +8,8 @@
 //! cargo run -p midas-core --example portal_json -- groups [ah]
 //! cargo run -p midas-core --example portal_json -- scans
 //! cargo run -p midas-core --example portal_json -- logs
+//! cargo run -p midas-core --example portal_json -- chars
+//! cargo run -p midas-core --example portal_json -- holdings [query]
 //! ```
 //! Reads the same files as the app (WOW_DIR, MIDAS_DB), read-only.
 
@@ -45,8 +47,10 @@ fn main() {
         Some("groups") => serde_json::to_string(&snap.groups(arg(1), now)),
         Some("scans") => serde_json::to_string(&snap.scans()),
         Some("logs") => serde_json::to_string(&snap.logs()),
+        Some("chars") => serde_json::to_string(&snap.chars()),
+        Some("holdings") => serde_json::to_string(&snap.holdings(arg(1).unwrap_or(""), 100)),
         _ => {
-            eprintln!("usage: portal_json state | search <query> [ah] | item <id> | groups [ah] | scans | logs");
+            eprintln!("usage: portal_json state | search <query> [ah] | item <id> | groups [ah] | scans | logs | chars | holdings [query]");
             std::process::exit(2);
         }
     };

@@ -363,3 +363,58 @@ on its own with "read just now". After a scan, the Scans page shows the new scan
 3. Comment out `use tauri::Emitter` and read the compiler's error. What does it suggest?
 4. Replace the polling loop with the `notify` crate (`RecommendedWatcher` on the SavedVariables folder). Which
    one do you prefer, and why?
+
+### Lesson 6b: modules of your own, iterators, `u64`, `serde(skip)` (PR: character pages)
+Read `midas-core/src/chars.rs` top to bottom, then `CharRec` and `load_file` in `midas-core/src/saved.rs`.
+
+- **A new module.** `pub mod chars;` in `lib.rs` plus the file `src/chars.rs` is all a module takes. Inside,
+  `use crate::data::Data` reaches a sibling module: `crate` means "this library's root". The app imports it
+  as `midas_core::chars::CharsView`.
+- **Iterators do the adding up.** `chars.iter().map(|c| c.gold + c.mail_gold).sum()` walks the cards, turns
+  each into a number and adds them, with no loop variable to get wrong. `.filter(...)` keeps some items,
+  `.count()` counts them, and `.collect()` builds whatever the type asks for: a `Vec`, or a `HashMap` from
+  `(key, value)` pairs, as in `price_table`.
+- **Iterators are lazy.** `let active = rec.auctions.iter().filter(|a| !a.sold);` does nothing yet. It is a
+  recipe, run when something consumes it. `active.clone().map(...).sum()` runs one copy of the recipe and
+  `active.count()` runs another. Using `active` twice without `clone()` fails to compile, because the first
+  use consumes it.
+- **`Option` all the way down.** `ah_for` returns `Option<&str>`: a character on a server with no price data
+  has no AH. Inside it, `rec.server.as_deref()?` returns `None` at once if there's no server. `account_of`
+  chains `parent()`, `and_then`, `map` and `unwrap_or_default` instead of nesting `if let`s.
+- **Picking number types.** Gold is `u64` (unsigned, 64-bit): it can't be negative, and 64 bits hold far
+  more copper than exists. Item counts are `u32`. Rust never converts between them silently:
+  `u64::from(a.qty)` widens a `u32` (always safe), and `f64::from(count)` makes a float for pricing. Going
+  back down from `f64` takes `as u64`, which is explicit because it can lose the fraction (hence `.round()`
+  first).
+- **`#[serde(skip)]`.** `CharRec::account` isn't in `Midas.lua`. The file's folder name says which account it
+  is. `skip` tells serde to ignore that field when reading, and `load_file` fills it in afterwards through
+  `values_mut()`.
+- **Sorting with `cmp` and `then_with`.** `b.value.cmp(&a.value)` compares the other way round, so the largest
+  comes first. `.then_with(|| a.name.cmp(&b.name))` breaks ties, which keeps the order the same every time
+  even though a `HashMap` iterates in random order.
+- **No Python reference this time.** The Python portal has no character pages, so the tests in `chars.rs` are
+  the reference. The page shows the Characters tab only when `window.__TAURI__` exists.
+
+**Checked:** on the real files (two accounts), `portal_json -- chars` gives Fookie 750g 50s with 30g 66s in
+items and 77g 66s on the AH (2 auctions), and Wooker on server 6923 priced from his own AH. `portal_json --
+holdings vial` finds 30 Crystal Vials in Fookie's bags and 9 in his bank. The page was checked in a browser
+with a stand-in for Tauri that answered from those JSON dumps, and in the app window over the WebView's debugging port (both cards, the totals, 100 holdings rows).
+
+```powershell
+cargo run -p midas-core --example portal_json -- chars
+cargo run -p midas-core --example portal_json -- holdings icecap
+cargo run -p midas-app
+```
+
+**What you should see:** a Characters tab. It has total tiles, one card per character (gold, item value, AH,
+professions, when each place was last seen), a gold chart, and a "Where is it?" box that lists your most
+valuable holdings when empty.
+
+**Try it yourself**
+1. In `card`, delete `.clone()` from `active.clone().map(...)` and read the compiler's error. Which word in it
+   tells you the iterator was used up?
+2. Add `bank_value` to `CharCard`: price `rec.bank` on its own with `value_of`, and show it on the card.
+3. Fookie's gold history starts with three 0 samples from before the #16 fix. Write a function that drops 0
+   samples that come before the first non-zero one, and a test for it. Is that rule safe for a brand-new
+   character, or one that really spent everything?
+4. Make `where_is` also match item IDs given as `item:2447`. Add a test first, watch it fail, then make it pass.

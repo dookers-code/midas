@@ -114,6 +114,13 @@ pre.log { margin: 0; padding: 12px; font: 12px/1.5 ui-monospace, monospace; whit
 .groupcard { margin-bottom: 16px; }
 .groupcard .gh { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
+.charcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.charcard { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.charcard .ch { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.charcard .ch .muted { font-size: 12.5px; }
+.charcard .rows .row { display: flex; justify-content: space-between; padding: 2px 0; font-size: 13.5px; }
+.charcard .profs { display: flex; flex-wrap: wrap; gap: 6px; }
+.charcard .seen { font-size: 12px; }
 kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--text-2); }
 </style>
 </head>
@@ -123,6 +130,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
     <span class="brand">Midas</span>
     <nav id="nav">
       <a href="#/items" data-v="items">Items</a>
+      <a href="#/chars" data-v="chars" id="navChars" hidden>Characters</a>
       <a href="#/groups" data-v="groups">Groups</a>
       <a href="#/scans" data-v="scans">Scans</a>
       <a href="#/logs" data-v="logs">Logs</a>
@@ -228,6 +236,8 @@ document.getElementById("reload").addEventListener("click", async () => { await 
 window.addEventListener("hashchange", render);
 // The desktop app tells the page when the game wrote new data (/reload, logout), so it redraws by itself.
 if (window.__TAURI__) window.__TAURI__.event.listen("data-changed", () => render());
+// Character pages exist only in the desktop app (the Python portal has no /api/chars).
+if (window.__TAURI__) document.getElementById("navChars").hidden = false;
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();
@@ -244,7 +254,7 @@ async function render() {
     await loadState();
     if (my !== renderSeq) return;
     const warn = S.state.warnings.map(w => h("div", { class: "warn" }, w));
-    const view = { items: viewItems, item: viewItem, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
+    const view = { items: viewItems, item: viewItem, chars: viewChars, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
     const node = await view(r, my);
     if (node && my === renderSeq) main.replaceChildren(...warn, node);
   } catch (e) {
@@ -320,9 +330,9 @@ async function viewItems(r, my) {
 }
 
 // ---------------------------------------------------------------- Item detail
-function priceChart(ahs) {
-  const series = ahs.filter(a => a.points.length).map((a, i) => ({ label: a.label, color: `var(--series-${i + 1})`, pts: a.points }));
-  if (!series.length) return h("div", { class: "empty" }, "No price history yet.");
+function priceChart(ahs, what = "Lowest price") {
+  const series = ahs.filter(a => a.points.length).map((a, i) => ({ label: a.label, color: `var(--series-${i % 3 + 1})`, pts: a.points }));
+  if (!series.length) return h("div", { class: "empty" }, "No history yet.");
   const all = series.flatMap(x => x.pts);
   if (all.length < 2) return h("div", { class: "empty" }, "Only one price so far: history appears after the next scan.");
 
@@ -335,7 +345,7 @@ function priceChart(ahs) {
   const x = t => L + (t - t0) / (t1 - t0) * (W - L - R);
   const y = p => T + (1 - (p - lo) / (hi - lo)) * (H - T - B);
 
-  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": "Lowest price over time" });
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img", "aria-label": what + " over time" });
   const grid = s("g", { class: "grid" }), axis = s("g", { class: "axis" });
   for (let i = 0; i <= 4; i++) {
     const v = lo + (hi - lo) * i / 4, yy = y(v);
@@ -434,6 +444,69 @@ async function viewItem(r, my) {
 }
 
 // ---------------------------------------------------------------- Groups, Scans, Logs
+// ---------------------------------------------------------------- Characters (desktop app only)
+const PLACE = { bags: "Bags", bank: "Bank", mail: "Mail", auctions: "On the AH" };
+function cap(s) { return s ? s.charAt(0) + s.slice(1).toLowerCase() : ""; }
+
+function charCard(c) {
+  const seen = Object.entries(c.seen || {}).sort((a, b) => b[1] - a[1])
+    .map(([k, t]) => `${PLACE[k] || k} ${ago(t)}`).join(" · ");
+  const line = (k, v, title) => h("div", { class: "row", title }, h("span", { class: "sub" }, k), v);
+  return h("div", { class: "card charcard" },
+    h("div", { class: "ch" },
+      h("div", null, h("b", null, c.name), " ",
+        h("span", { class: "muted" }, [c.level ? "level " + c.level : null, cap(c.class), c.faction].filter(Boolean).join(" "))),
+      h("span", { class: "muted", title: "Server and account folder" }, `server ${c.server || "?"} · ${c.account || "?"}`)),
+    h("div", { class: "rows" },
+      line("Gold", money(c.gold)),
+      c.mailGold ? line("Gold in the mailbox", money(c.mailGold)) : null,
+      line("Items (bags, bank, mail)", money(c.itemsValue),
+        c.ah ? `Market value on ${c.ah}` + (c.unpriced ? `; ${c.unpriced} items have no price` : "") : "No AH data for this server and faction"),
+      line(`On the AH (${c.auctions} auction${c.auctions === 1 ? "" : "s"})`, money(c.onAh), "If every active auction sells, before the AH cut"),
+      c.sold ? line("Sold, gold waiting in the mail", h("span", { class: "num" }, c.sold)) : null),
+    c.profs.length ? h("div", { class: "profs" }, c.profs.map(p => h("span", { class: "chip plain" }, `${p.name} ${p.rank ?? "?"}/${p.max ?? "?"}`))) : null,
+    h("div", { class: "seen muted" }, seen ? "Seen: " + seen : "Not seen yet"));
+}
+
+async function viewChars(r, my) {
+  const v = await api("/api/chars");
+  if (my !== renderSeq) return null;
+  if (!v.chars.length) return h("div", { class: "empty" }, "No characters yet: log in with Midas installed, then /reload.");
+  const tiles = h("div", { class: "tiles" },
+    [["Gold", v.totalGold, "every character, mailbox included"], ["Items", v.totalItems, "bags, bank and mail at market value"],
+     ["On the AH", v.totalOnAh, "active auctions, if they all sell"], ["Total", v.totalGold + v.totalItems + v.totalOnAh, `${v.chars.length} characters`]]
+      .map(([k, val, hint]) => h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, money(val)), h("div", { class: "h" }, hint))));
+  const chart = priceChart(v.chars.map(c => ({ label: c.name, points: c.history.map(g => ({ t: g.t, p: g.m })) })), "Gold");
+
+  // "Where is it?": typing searches as you go; empty lists the most valuable holdings
+  const q = h("input", { id: "where", placeholder: "Where is… (item name or ID; empty = most valuable)", autocomplete: "off", value: r.params.get("q") || "" });
+  const results = h("div", { class: "card flush" });
+  let seq = 0;
+  async function find() {
+    const mine = ++seq;
+    const rows = await api("/api/holdings", { q: q.value, limit: 100 });
+    if (mine !== seq) return;
+    history.replaceState(null, "", "#/chars" + (q.value ? "?q=" + encodeURIComponent(q.value) : ""));
+    if (!rows.length) { results.replaceChildren(h("div", { class: "empty" }, "None of your characters has that.")); return; }
+    results.replaceChildren(h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Item"), h("th", null, "Where"), h("th", { class: "num" }, "Count"), h("th", { class: "num" }, "Worth"))),
+      h("tbody", null, rows.map(w => h("tr", { class: "link", onclick: () => go("#/item/" + w.id) },
+        h("td", null, itemName(w), h("span", { class: "id" }, w.id)),
+        h("td", { class: "sub" }, w.places.map(p => `${p.char} ${PLACE[p.place] || p.place} ${p.count}`).join(" · ")),
+        h("td", { class: "num" }, fmtNum(w.total)),
+        h("td", { class: "num" }, w.price == null ? h("span", { class: "muted" }, "no price") : money(w.value)))))));
+  }
+  let timer;
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(find, 150); });
+  find();
+
+  return h("div", null,
+    tiles,
+    h("div", { class: "section charcards" }, v.chars.map(charCard)),
+    h("div", { class: "section" }, h("h2", null, "Gold over time"), h("div", { class: "card" }, chart)),
+    h("div", { class: "section" }, h("h2", null, "Where is it?"), h("div", { class: "search" }, q), results));
+}
+
 async function viewGroups(r, my) {
   const res = await api("/api/groups", { ah: S.ah });
   if (my !== renderSeq) return null;

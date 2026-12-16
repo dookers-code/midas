@@ -15,6 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use regex::{Captures, Regex};
 use serde::Serialize;
 
+use crate::chars::{self, CharsView, WhereRow};
 use crate::data::{self, ArchiveMode, Data, LoadReport, ScanInfo, SearchResult, SortKey};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
 use crate::query::Row;
@@ -322,6 +323,16 @@ impl Snapshot {
                 .collect(),
             items,
         }
+    }
+
+    /// Every character's card and the totals (`/api/chars`, desktop app only).
+    pub fn chars(&self) -> CharsView {
+        chars::overview(&self.data)
+    }
+
+    /// "Where is it?" across characters, most valuable first (`/api/holdings`, desktop app only).
+    pub fn holdings(&self, q: &str, limit: usize) -> Vec<WhereRow> {
+        chars::where_is(&self.data, q, limit.clamp(1, MAX_LIMIT))
     }
 
     /// Every scan, newest first (`/api/scans`).

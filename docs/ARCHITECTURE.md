@@ -104,10 +104,15 @@ A Cargo workspace replacing the portal step by step (Tauri + SQLite are the chos
   (`maybe_reload`), and its `Snapshot` answers `state`, `search`, `item`, `groups`, `scans` and `logs` with serde
   structs whose JSON keys match what `portal.html` reads (`m`, `q`, `t`, `activeAH`...). `plain()` strips log
   escape codes with the same regexes as Python. `examples/portal_json.rs` prints any view for comparison.
+- `chars` (app only, no Python version): `overview` gives one card per character from `MidasDB.chars` (all
+  accounts; `CharRec::account` is the account folder), items priced at market value (else lowest) on the AH whose
+  key matches the character's server and faction (`ah_for`); `where_is` finds an item across every character and
+  place, most valuable first. Served as `chars` and `holdings?q=&limit=`; the page shows the Characters tab only
+  inside the app.
 - `midas-app` (Tauri 2): `tools/portal.html` (copied to `ui/` by `build.rs`) in a native window. Its `api()`
   calls `window.__TAURI__.core.invoke("<name>", params)` when running in the app (`withGlobalTauri`), else
   `fetch("/api/<name>")`, so one page serves both. The commands (`state`, `search`, `item`, `groups`, `scans`,
-  `logs`, `reload`) share one `Mutex<Portal>` and are `async` so a slow load never blocks the window thread.
+  `logs`, `chars`, `holdings`, `reload`) share one `Mutex<Portal>` and are `async` so a slow load never blocks the window thread.
   A watcher thread checks the SavedVariables times every 2 s (`Portal::files_changed`); on a change it reloads,
   archiving new scans (`ArchiveMode::AddNewScans`), and emits `data-changed`, which makes the page call `render()`.
   `cargo tauri build` (from `rust/midas-app`) makes the `.msi`.
