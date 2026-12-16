@@ -532,7 +532,7 @@ async function viewChars(r, my) {
 
 // Crafting (desktop app only): a character's recipes priced like the Craft tab in game, and their queue.
 const CRAFT_COLS = [["name", "Recipe"], ["cost", "Reagents", 1], ["costToday", "Today", 1], ["sale", "Sells for", 1],
-  ["profit", "Profit at market", 1], ["now", "Profit today", 1], ["margin", "Margin", 1]];
+  ["profit", "Profit at market", 1], ["now", "Profit today", 1], ["nowPaid", "On your stock", 1], ["margin", "Margin", 1]];
 const FROM = { ladder: "listings", lowest: "lowest", usual: "usual", vendor: "vendor" };
 function pct(x) { return x == null ? h("span", { class: "muted" }, "–") : h("span", { class: "num" }, Math.round(x * 100) + "%"); }
 function recipeDetail(e) {
@@ -545,14 +545,16 @@ function recipeDetail(e) {
       kv("List at", money(e.sellAt), "The lowest listing now, never above market value"),
       kv("Don't sell under", money(e.floor), "Below this you lose money, buying the reagents today (after the AH cut)"),
       kv("Reagent budget", money(e.budget), "The most all reagents together may cost for one craft to break even"),
+      e.usesPaid ? kv("With what you paid", h("span", null, money(e.costPaid), " → ", signedMoney(e.nowPaid)), "Reagents you hold at what you paid for them (the ledger), the rest at today's price; then the profit today") : null,
       e.listed != null ? kv("Listed", h("span", { class: "num" }, fmtNum(e.listed) + (e.seen ? " · " + ago(e.seen) : ""))) : null),
     h("table", null,
       h("thead", null, h("tr", null, h("th", null, "Reagent"), h("th", { class: "num" }, "Need"), h("th", { class: "num" }, "Usual"),
-        h("th", { class: "num" }, "Lowest"), h("th", { class: "num" }, "Today"), h("th", { class: "num", title: "The most one may cost before the craft stops making money" }, "Break-even"))),
+        h("th", { class: "num" }, "Lowest"), h("th", { class: "num" }, "You paid"), h("th", { class: "num" }, "Today"), h("th", { class: "num", title: "The most one may cost before the craft stops making money" }, "Break-even"))),
       h("tbody", null, e.parts.map(p => h("tr", { class: "link", onclick: () => go("#/item/" + p.id) },
         h("td", null, p.name || "item " + p.id, h("span", { class: "id" }, p.id), p.tag ? h("span", { class: "tagp" }, p.tag) : null,
           p.source === "vendor" ? h("span", { class: "tagp" }, "vendor") : null),
         h("td", { class: "num" }, fmtNum(p.q)), h("td", { class: "num" }, money(p.each)), h("td", { class: "num" }, money(p.low)),
+        h("td", { class: "num", title: p.paidUnits != null ? `average of the ${p.paidUnits} you hold that the ledger has a buy for` : null }, money(p.paid)),
         h("td", { class: "num", title: p.todayFrom ? "from " + (FROM[p.todayFrom] || p.todayFrom) : null }, money(p.today)),
         h("td", { class: "num" }, money(e.limits?.[p.id])))))));
 }
@@ -592,7 +594,7 @@ async function viewCraft(r, my) {
   }), prof ? null : h("th", null, "Profession"));
   const body = h("tbody");
   for (const e of rows) {
-    const detail = h("tr", { class: "detail", hidden: true }, h("td", { colspan: prof ? 7 : 8 }));
+    const detail = h("tr", { class: "detail", hidden: true }, h("td", { colspan: prof ? 8 : 9 }));
     const row = h("tr", { class: "link", onclick: () => {
       if (!detail.firstChild.firstChild) detail.firstChild.append(recipeDetail(e));
       detail.hidden = !detail.hidden;
@@ -600,7 +602,9 @@ async function viewCraft(r, my) {
       h("td", null, e.name, e.flag ? h("span", { class: "flag lv-" + e.flag, title: e.warn.find(w => w.kind !== "loses")?.text }) : null,
         e.learned ? null : h("span", { class: "tagp" }, "not learned")),
       h("td", { class: "num" }, money(e.cost)), h("td", { class: "num" }, money(e.costToday)), h("td", { class: "num" }, money(e.sale)),
-      h("td", { class: "num" }, signedMoney(e.profit)), h("td", { class: "num" }, signedMoney(e.now)), h("td", { class: "num" }, pct(e.margin)),
+      h("td", { class: "num" }, signedMoney(e.profit)), h("td", { class: "num" }, signedMoney(e.now)),
+      h("td", { class: "num", title: e.usesPaid ? "Profit today, with the reagents you hold at what you paid" : "The ledger has no buys for reagents you hold" }, e.usesPaid ? signedMoney(e.nowPaid) : h("span", { class: "muted" }, "–")),
+      h("td", { class: "num" }, pct(e.margin)),
       prof ? null : h("td", { class: "sub" }, e.prof));
     body.append(row, detail);
   }
@@ -612,7 +616,8 @@ async function viewCraft(r, my) {
   if (!queue.entries.length) queueBox = h("div", { class: "card empty" }, "The queue is empty. Add recipes from the Craft tab in game.");
   else queueBox = h("div", null,
     h("div", { class: "tiles" }, [["Buy", queue.buyCost, "what's missing, at today's prices"], ["All reagents", queue.allCost, "every craft at today's prices"],
-      ["Sells for", queue.sale, "at today's prices, after the AH cut"], ["Profit", queue.profit, "sale − all reagents"]]
+      ["Sells for", queue.sale, "at today's prices, after the AH cut"], ["Profit", queue.profit, "sale − all reagents"],
+      ...(queue.profitPaid != null && Math.round(queue.profitPaid) !== Math.round(queue.profit ?? NaN) ? [["Profit on your stock", queue.profitPaid, "reagents you have at what you paid"]] : [])]
       .map(([k, v, hint]) => h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, signedMoney(v)), h("div", { class: "h" }, hint)))),
     h("div", { class: "cols", style: "margin-top:12px" },
       h("div", { class: "card flush" }, h("table", null,
@@ -622,12 +627,12 @@ async function viewCraft(r, my) {
           h("td", { class: "num" }, fmtNum(q.n)), h("td", { class: "num" }, q.recipe ? signedMoney(q.recipe.now) : "–")))))),
       h("div", { class: "card flush" }, h("table", null,
         h("thead", null, h("tr", null, h("th", null, "Reagent"), h("th", { class: "num" }, "Need"), h("th", { class: "num", title: queue.bagsSeen ? "bags seen " + ago(queue.bagsSeen) : "bags never seen" }, "Have"),
-          h("th", { class: "num" }, "Buy"), h("th", { class: "num" }, "Today"), h("th", { class: "num" }, "Break-even"))),
+          h("th", { class: "num" }, "Buy"), h("th", { class: "num" }, "You paid"), h("th", { class: "num" }, "Today"), h("th", { class: "num" }, "Break-even"))),
         h("tbody", null, queue.reagents.map(x => h("tr", { class: "link", onclick: () => go("#/item/" + x.id) },
           h("td", null, x.name || "item " + x.id, x.vendor != null ? h("span", { class: "tagp" }, "vendor") : null),
           h("td", { class: "num" }, fmtNum(x.need)), h("td", { class: "num" }, fmtNum(x.have)),
           h("td", { class: "num" }, x.buy ? fmtNum(x.buy) : h("span", { class: "muted" }, "0")),
-          h("td", { class: "num" }, money(x.today)), h("td", { class: "num" }, money(x.limit)))))))),
+          h("td", { class: "num" }, money(x.paid)), h("td", { class: "num" }, money(x.today)), h("td", { class: "num" }, money(x.limit)))))))),
     h("p", { class: "sub" }, "Have = in the bags " + (queue.bagsSeen ? "when Midas last looked (" + ago(queue.bagsSeen) + ")" : "(not seen yet)") + "; the game's own queue window counts them live."));
 
   return h("div", null,

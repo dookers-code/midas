@@ -515,3 +515,41 @@ to sort, a recipe to see its reagents, break-even and warnings), and the queue w
    it as a column.
 4. The queue's "Have" uses the bags snapshot. Add the bank as a second column (`rec.bank`), without changing
    what "Buy" means. Test it first.
+
+### Lesson 9: owned and borrowed side by side, `Option::or`, walking backwards (PR: what you paid)
+Read `paid_for_stock` in `midas-core/src/ledger.rs`, then `prices_for` and the `cost_paid` lines in `evaluate`
+(`midas-core/src/crafting.rs`).
+
+- **A struct can mix borrowed and owned fields.** `Prices<'a>` borrows the price tables (they live in `Data`),
+  but `paid` is a `HashMap` it owns. It's worked out for each character on the spot, so there's nothing in
+  `Data` for it to point into. When the `Prices` is dropped, its `paid` map goes with it.
+- **Walking a list backwards.** The ledger is oldest first. `entries.iter().rev()` walks it newest first
+  without copying or reversing it. The rule "the units you hold are your newest buys" (older ones get used
+  first) then needs no sorting.
+- **Destructuring three `Option`s at once.** `let (Some(id), Some(qty), Some(total)) = (e.id, e.qty, e.total)
+  else { continue };` keeps only entries that have all three, in one line.
+- **`Option::or` for a fallback.** `part.paid.or(part.today)` is the paid price if there is one, else today's.
+  `e.uses_paid |= part.paid.is_some()` sets a flag once any reagent used a paid price (`a |= b` is
+  `a = a | b`).
+- **An empty slice.** `data.db.ledger.get(guid).map_or(&[][..], |l| l.as_slice())`: a character with no ledger
+  gets `&[]`, an empty slice, so the same code handles both cases.
+- **Why only units you hold.** A recipe made from reagents you already own costs what you paid for them, not
+  today's price. Reagents you'd still have to buy cost today's price either way, so only the stock gets the
+  ledger price. Units with no recorded buy (farmed, or bought before the ledger or in Blizzard's own AH
+  window) use today's price.
+
+**Checked:** with a made-up stock and buys, the tests give the expected averages (5 held from buys of 2 at 300,
+4 at 200 and 10 at 100: 240 each). Fookie's real data has no recorded buys yet, so his recipes show "–" under
+"On your stock". It fills in as Midas records your purchases.
+
+**What you should see:** in the Crafting tab, an "On your stock" column (profit today, using what you paid for
+reagents you hold), a "You paid" column in each recipe's reagent table and in the queue, and a "Profit on your
+stock" tile on the queue when it differs.
+
+**Try it yourself**
+1. Swap `.rev()` out of `paid_for_stock` and run `cargo test paid`. Which assertion fails, and what does the
+   function compute instead?
+2. Buys marked `unsure` (single items without a success event) count like the others. Make them count only
+   when nothing else covers the stock, with a test.
+3. Count buys from all your characters, not just this one (items move between alts by mail). What could go
+   wrong when two characters bought the same item at different prices?

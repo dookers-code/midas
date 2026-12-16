@@ -138,6 +138,58 @@ pub fn combine(
 }
 
 // ------------------------------------------------------------------------------------------------
+// What the items you hold cost you
+// ------------------------------------------------------------------------------------------------
+
+/// What the units of an item a character holds cost, on average, and how many of them that covers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Paid {
+    /// Copper per item.
+    pub each: f64,
+    /// Units held that a recorded buy accounts for. Can be fewer than the stock: farmed items, or ones
+    /// bought before the ledger existed or in Blizzard's own AH window, have no recorded price.
+    pub units: u32,
+}
+
+/// The average paid for the items in `stock` (`entries` oldest first, as the addon and the archive keep
+/// them). The units held are taken to be the most recent buys: older ones are used up first. So the newest
+/// buys are matched against the stock until it is covered.
+pub fn paid_for_stock(
+    entries: &[LedgerEntry],
+    stock: &HashMap<ItemId, u32>,
+) -> HashMap<ItemId, Paid> {
+    // Item -> (units matched so far, what they cost).
+    let mut matched: HashMap<ItemId, (u32, f64)> = HashMap::new();
+    // `.rev()` walks the entries backwards: newest first.
+    for e in entries.iter().rev() {
+        let (Some(id), Some(qty), Some(total)) = (e.id, e.qty, e.total) else {
+            continue;
+        };
+        let held = stock.get(&id).copied().unwrap_or(0);
+        if e.kind != "buy" || qty == 0 || held == 0 {
+            continue;
+        }
+        let m = matched.entry(id).or_insert((0, 0.0));
+        let take = qty.min(held - m.0); // `held - m.0` can't go below zero: m.0 never passes `held`
+        m.0 += take;
+        m.1 += total as f64 / f64::from(qty) * f64::from(take);
+    }
+    matched
+        .into_iter()
+        .filter(|(_, (units, _))| *units > 0)
+        .map(|(id, (units, cost))| {
+            (
+                id,
+                Paid {
+                    each: cost / f64::from(units),
+                    units,
+                },
+            )
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------------
 // What the page gets
 // ------------------------------------------------------------------------------------------------
 
@@ -456,5 +508,39 @@ mod tests {
             ..e(1, "sale", Some(1), 1, 1000)
         });
         assert_eq!(f.received, 960);
+    }
+
+    #[test]
+    fn paid_for_what_is_held() {
+        let buys = vec![
+            e(100, "buy", Some(10), 10, 1000), // 10 at 100 each, oldest
+            e(200, "sale", Some(10), 5, 5000), // sales don't count
+            e(300, "buy", Some(10), 4, 800),   // 4 at 200 each
+            e(400, "buy", Some(10), 2, 600),   // 2 at 300 each, newest
+            e(500, "buy", Some(11), 3, 30),    // not held at all
+        ];
+        // 5 held: the newest 2 (300) + the 3 before them (200) = 1200 / 5 = 240
+        let paid = paid_for_stock(&buys, &HashMap::from([(10, 5)]));
+        assert_eq!(
+            paid[&10],
+            Paid {
+                each: 240.0,
+                units: 5
+            }
+        );
+        assert!(!paid.contains_key(&11), "only items held");
+        // 20 held, 16 bought: all 16 are matched, the other 4 have no recorded price
+        let paid = paid_for_stock(&buys, &HashMap::from([(10, 20)]));
+        assert_eq!(
+            paid[&10],
+            Paid {
+                each: (1000.0 + 800.0 + 600.0) / 16.0,
+                units: 16
+            }
+        );
+        assert!(
+            paid_for_stock(&buys, &HashMap::new()).is_empty(),
+            "nothing held"
+        );
     }
 }

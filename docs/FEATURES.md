@@ -77,7 +77,7 @@ yet seen working in the client. **Idea** = not built.
 | Records Midas's **buys** (on the game's purchase success; single items marked *unsure*), **posts** (once the items left the bags, with deposit) and **cancels** (once confirmed) in `MidasDB.ledger[guid]` | Buy and post **Verified** 2026-12-15 (Wooker: bought 1 Charred Wolf Meat for 5c, posted it at 4c with a 1c deposit); cancel Simulated | Purchases made in Blizzard's own AH window are not recorded (their "Auction won" mails could be: see CLIENT-NOTES "Mail") |
 | **Sales** from the mailbox: each "auction successful" mail's invoice (item, count, buyout, AH cut, deposit back, what the mail pays), dated by when it was sent; the same mail read again isn't counted twice, an identical later sale is | Simulated (waiting for a real sale mail) | Confirmed in game: `GetInboxInvoiceInfo` exists and AH mail lasts 30 days. A buyer invoice had buyout = 1 (a flag), so the amount is the larger of bid and buyout. Item IDs come from the name cache |
 | Desktop app: every entry archived in `midas.sqlite` (table `ledger`), so the history outlives the addon's 5000-entry cap; a **Ledger** page with spent / deposits / received / net tiles, money per day and per item, and the newest 200 entries (step 2) | Simulated | Checked on the real files (Wooker's buy and post archived and shown). Net is money in minus money out: items still held count as spent |
-| Still to do: crafting cost from what was really paid (step 3) | Idea | |
+| Desktop app: **what you paid** (step 3): reagents you hold (bags, bank, mail) are matched to your newest recorded buys; recipes show "On your stock" (profit today with those reagents at what you paid), "You paid" per reagent, and the queue a "Profit on your stock" | Simulated | Only this character's buys count; units without a recorded buy use today's price. Fookie has no recorded buys yet |
 
 ### Safety rules built in
 - A purchase is always two clicks (Buy, Confirm) and shows the final total and "% of market" first.
@@ -104,7 +104,8 @@ Roughly in the order they would be most useful. None of these are built.
    module is verified in game (step 6a) and the app's Characters page is built (step 6b, #18), as is the Ledger page
    (step 7, #19) and the Crafting page (step 8, #20).
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
-   Step 1 (recording in the addon) is built; buys and posts verified in game, sales wait for a real sale mail.
+   All three steps are built (recording, the Ledger page, crafting cost from what you paid); buys and posts are
+   verified in game, sales wait for a real sale mail.
 5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);
    (2) record vendor prices while a merchant is open (built, not yet seen in game); (3) a Craft tab (built, seen in game 2026-12-14): cost from
    reagent prices, sale value after the 5% AH cut, profit per craft, sortable; (4) a crafting page in the desktop
