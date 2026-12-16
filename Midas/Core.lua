@@ -23,7 +23,7 @@ SlashCmdList.MIDAS = function(msg)
   elseif cmd == "queue" then
     if ns.QueueWindow then ns.QueueWindow.Toggle() end
   elseif cmd == "chars" then
-    ns.Chars.Snapshot("self")   -- so the current character is up to date in the list
+    ns.Chars.Snapshot("self", nil, "command")   -- so the current character is up to date in the list
     for _, line in ipairs(ns.Chars.Lines()) do ns.Print(line) end
   elseif cmd == "probe" then
     ns.RunProbe()

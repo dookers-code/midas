@@ -5,7 +5,9 @@ local _, ns = ...
 -- holds every character: MidasDB.chars[playerGUID] (shape in docs/ARCHITECTURE.md).
 --
 -- Each place is recorded when the game lets us see it and kept until the next visit:
---   bags, gold, professions  at login, logout (and /reload) and when gold changes
+--   bags, gold, professions  at login, after loading screens, at logout (and /reload); bags also after
+--                            bag changes, gold when it changes. A read the game can't answer yet
+--                            (0 backpack slots, 0 gold at login/logout) keeps the last good data.
 --   bank                     while the bank is open
 --   mail                     while the mailbox is open
 --   auctions                 whenever the auction house reports your auctions
@@ -70,20 +72,33 @@ function C.BankIDs()
   return ids
 end
 
--- { [itemID] = count } over the given containers. Soulbound items are included: "where is it" wants them all.
+-- { [itemID] = count } over the given containers, and how many slots they had. Soulbound items are
+-- included: "where is it" wants them all.
 function C.CountContainers(ids)
-  local out = {}
-  if not (C_Container and C_Container.GetContainerNumSlots) then return out end
+  local out, slots = {}, 0
+  if not (C_Container and C_Container.GetContainerNumSlots) then return out, 0 end
   for _, bag in ipairs(ids) do
-    for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+    local n = C_Container.GetContainerNumSlots(bag) or 0
+    slots = slots + n
+    for slot = 1, n do
       local info = C_Container.GetContainerItemInfo(bag, slot)
       if info and info.itemID then
         out[info.itemID] = (out[info.itemID] or 0) + (info.stackCount or 1)
       end
     end
   end
-  return out
+  return out, slots
 end
+
+-- The bags, or nil when the game isn't showing them: the backpack always has slots, so a backpack with
+-- none means the containers aren't loaded (early in login, or already gone at logout).
+function C.ReadBags()
+  if not (C_Container and C_Container.GetContainerNumSlots) then return nil, 0 end
+  if (C_Container.GetContainerNumSlots(0) or 0) == 0 then return nil, 0 end
+  return C.CountContainers(C.BagIDs())
+end
+
+local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 
 -- Gold history: one sample per hour at most (a newer one replaces it), and an unchanged amount is
 -- only written again once a day, so the list stays short but still shows when the character was played.
@@ -162,18 +177,52 @@ end
 -- One place at a time. `seen[place]` is when that place was last read, so stale data can be shown as such.
 local function mark(rec, place, now) rec.seen = rec.seen or {}; rec.seen[place] = now; rec.updated = now end
 
-function C.Snapshot(place, now)
+-- Gold as the game reports it, or nil (and why) when the read can't be trusted. Gold can't change while
+-- you're logged off, so 0 at login or logout for a character that had gold means it wasn't loaded yet.
+function C.ReadGold(rec, why)
+  if not GetMoney then return nil, "no GetMoney" end
+  local money = GetMoney()
+  if type(money) ~= "number" then return nil, "GetMoney gave a " .. type(money) end
+  if money == 0 and (rec.money or 0) > 0 and (why == "login" or why == "logout") then
+    return nil, "0 at " .. why .. ", kept " .. tostring(rec.money)
+  end
+  return money
+end
+
+-- Bags and gold are read at login, once the world has loaded, after bag changes, when gold changes, at
+-- logout and on `/midas chars`. A read the game can't answer yet keeps the previous data and is logged.
+local function readSelf(rec, why, now)
+  local money, skipped = C.ReadGold(rec, why)
+  if money then C.RecordGold(rec, money, now) end
+  local bags, slots = C.ReadBags()
+  if bags then rec.bags = bags; mark(rec, "bags", now) else rec.updated = now end
+  if why ~= "bags" then
+    C.Log(("%s: gold %s, bags %s"):format(why, money and tostring(money) or ("skipped (" .. tostring(skipped) .. ")"),
+      bags and ("%d items in %d slots"):format(count(bags), slots) or "not loaded, kept"))
+  end
+end
+
+function C.Snapshot(place, now, why)
   now = now or time()
   local rec = C.Current()
   if not rec then return nil end
   if place == "self" then
     safely("info", C.ReadInfo, rec)
-    if GetMoney then safely("gold", C.RecordGold, rec, GetMoney(), now) end
-    safely("bags", function() rec.bags = C.CountContainers(C.BagIDs()) end)
-    safely("professions", function() rec.profs = C.ReadProfessions() end)
-    mark(rec, "bags", now)
+    safely("bags and gold", readSelf, rec, why or "self", now)
+    safely("professions", function()
+      local profs = C.ReadProfessions()
+      if #profs > 0 or not rec.profs then rec.profs = profs end   -- an empty list may just be not loaded yet
+    end)
+  elseif place == "bags" then
+    safely("bags", function()
+      local bags = C.ReadBags()
+      if bags then rec.bags = bags; mark(rec, "bags", now) end
+    end)
   elseif place == "gold" then
-    if GetMoney then safely("gold", C.RecordGold, rec, GetMoney(), now) end
+    safely("gold", function()
+      local money, skipped = C.ReadGold(rec, "money")
+      if money then C.RecordGold(rec, money, now) else C.Log("gold change skipped: " .. tostring(skipped)) end
+    end)
     rec.updated = now
   elseif place == "bank" then
     if safely("bank", function() rec.bank = C.CountContainers(C.BankIDs()) end) then mark(rec, "bank", now) end
@@ -200,13 +249,19 @@ local function askForAuctions()
 end
 
 local handlers = {
-  PLAYER_LOGIN = function() C.Snapshot("self") end,
-  PLAYER_LOGOUT = function() C.Snapshot("self") end,   -- also fires on /reload, just before saving
+  PLAYER_LOGIN = function() C.Snapshot("self", nil, "login") end,
+  -- bags and gold are surely loaded by now; fires again after every loading screen
+  PLAYER_ENTERING_WORLD = function() C.Snapshot("self", nil, "world") end,
+  PLAYER_LOGOUT = function() C.Snapshot("self", nil, "logout") end,   -- also fires on /reload, just before saving
   PLAYER_MONEY = function() C.Snapshot("gold") end,
   BANKFRAME_OPENED = function() bankOpen = true; C.Snapshot("bank") end,
   BANKFRAME_CLOSED = function() bankOpen = false end,
   PLAYERBANKSLOTS_CHANGED = function() if bankOpen then C.Snapshot("bank") end end,
-  BAG_UPDATE_DELAYED = function() if bankOpen then C.Snapshot("bank") end end,
+  -- once per burst of bag changes, so the bags stay current without waiting for logout
+  BAG_UPDATE_DELAYED = function()
+    C.Snapshot("bags")
+    if bankOpen then C.Snapshot("bank") end
+  end,
   MAIL_SHOW = function() mailOpen = true end,
   MAIL_CLOSED = function() mailOpen = false end,
   MAIL_INBOX_UPDATE = function() if mailOpen then C.Snapshot("mail") end end,

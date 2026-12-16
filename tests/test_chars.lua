@@ -177,6 +177,40 @@ check("no request once the AH has closed", queried == 0)
 ahOpen = true; timers[1]()
 check("otherwise the request is sent", queried == 1)
 
+-- bags follow bag changes, with the bank closed too
+containers[0][1].stackCount = 30
+fire("BAG_UPDATE_DELAYED")
+check("bag changes re-read the bags", rec.bags[10] == 35)
+
+-- logout when the game no longer shows bags or gold (seen in game: gold 0 and empty bags saved)
+local realSlots = C_Container.GetContainerNumSlots
+C_Container.GetContainerNumSlots = function() return 0 end
+money = 0
+clock = clock + 2 * H
+local samples = #rec.gold
+fire("PLAYER_LOGOUT")
+check("logout with an unloaded backpack keeps the last bags", rec.bags[10] == 35 and rec.bags[99] == 1)
+check("logout reading 0 gold keeps the known gold and adds no sample", rec.money == 200000 and #rec.gold == samples)
+check("the skipped reads are logged", MidasDB.charLog[#MidasDB.charLog]:find("logout: gold skipped") ~= nil
+  and MidasDB.charLog[#MidasDB.charLog]:find("bags not loaded, kept") ~= nil)
+fire("PLAYER_LOGIN")
+check("the same at login", rec.money == 200000 and rec.bags[10] == 35)
+C_Container.GetContainerNumSlots = realSlots
+money = 210000
+fire("PLAYER_ENTERING_WORLD")
+check("once the world has loaded, bags and gold are read", rec.money == 210000 and rec.bags[10] == 35 and rec.seen.bags == clock)
+check("a good read is logged with what it found", MidasDB.charLog[#MidasDB.charLog]:find("world: gold 210000, bags 2 items in 4 slots") ~= nil)
+money = 0
+fire("PLAYER_MONEY")
+check("spending everything during play is real: 0 is recorded", rec.money == 0)
+money = 210000
+fire("PLAYER_MONEY")
+_G.GetMoney = function() return "secret" end
+fire("PLAYER_LOGOUT")
+check("a gold value that isn't a number is skipped", rec.money == 210000 and MidasDB.charLog[#MidasDB.charLog]:find("GetMoney gave a string") ~= nil)
+_G.GetMoney = function() return money end
+check("the snapshot frame listens for loading screens", frame.events.PLAYER_ENTERING_WORLD)
+
 -- a failing read is logged and doesn't stop the others
 local realInbox = _G.GetInboxHeaderInfo
 _G.GetInboxHeaderInfo = function() error("boom") end
@@ -194,7 +228,7 @@ local n = 0
 for _ in pairs(MidasDB.chars) do n = n + 1 end
 check("each character gets its own record", n == 2 and MidasDB.chars[guid].name == "Alty")
 local lines = C.Lines()
-check("/midas chars lists richest first and a total", lines[1]:find("^Goldie") and lines[2]:find("^Alty") and lines[3] == "2 characters, 200005c in total")
+check("/midas chars lists richest first and a total", lines[1]:find("^Goldie") and lines[2]:find("^Alty") and lines[3] == "2 characters, 210005c in total")
 
 -- no GUID yet: nothing happens
 _G.UnitGUID = function() return nil end
