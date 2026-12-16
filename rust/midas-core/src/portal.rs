@@ -16,6 +16,7 @@ use regex::{Captures, Regex};
 use serde::Serialize;
 
 use crate::chars::{self, CharsView, WhereRow};
+use crate::crafting::{self, CraftChar, QueueView, RecipeRow};
 use crate::data::{self, ArchiveMode, Data, LoadReport, ScanInfo, SearchResult, SortKey};
 use crate::ledger::{self, LedgerView};
 use crate::prices::{ah_label, market_value, trend, PricePoint, TREND_DAYS};
@@ -334,6 +335,29 @@ impl Snapshot {
     /// "Where is it?" across characters, most valuable first (`/api/holdings`, desktop app only).
     pub fn holdings(&self, q: &str, limit: usize) -> Vec<WhereRow> {
         chars::where_is(&self.data, q, limit.clamp(1, MAX_LIMIT))
+    }
+
+    /// Characters with recorded recipes, their professions and queue sizes (desktop app only).
+    pub fn crafting(&self) -> Vec<CraftChar> {
+        crafting::overview(&self.data)
+    }
+
+    /// One character's recipes, priced and sorted (`by`: now, profit, margin, cost, sale or name).
+    pub fn recipes(
+        &self,
+        guid: &str,
+        prof: Option<&str>,
+        all: bool,
+        by: &str,
+        desc: bool,
+        now: i64,
+    ) -> Vec<RecipeRow> {
+        crafting::recipe_rows(&self.data, guid, prof, !all, by, desc, now)
+    }
+
+    /// One character's crafting queue, priced.
+    pub fn craft_queue(&self, guid: &str, now: i64) -> QueueView {
+        crafting::queue_view(&self.data, guid, now)
     }
 
     /// The ledger: every entry newest first, money in and out per item, and the totals (desktop app only).

@@ -86,6 +86,18 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .tile { padding: 12px 14px; }
 .tile .k { color: var(--text-2); font-size: 12.5px; }
 .tile .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.chip.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.flag { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+.flag.lv-bad { background: var(--up); } .flag.lv-warn { background: var(--accent); } .flag.lv-good { background: var(--down); }
+.tagp { font-size: 11.5px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); margin-left: 6px; color: var(--text-2); }
+tr.detail > td { background: var(--surface-2); padding: 12px 16px; }
+.wlist { margin: 0 0 10px; padding: 0; list-style: none; }
+.wlist li { padding: 4px 0 4px 18px; position: relative; font-size: 13px; }
+.wlist li::before { content: ""; position: absolute; left: 2px; top: 10px; width: 8px; height: 8px; border-radius: 50%; }
+.wlist li.lv-bad::before { background: var(--up); } .wlist li.lv-warn::before { background: var(--accent); } .wlist li.lv-good::before { background: var(--down); }
+.kv { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+.kv span.k { color: var(--muted); margin-right: 6px; }
 .money.neg { color: var(--bad, #c0392b); }
 .tile .h { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .section { margin-bottom: 18px; }
@@ -132,6 +144,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
     <nav id="nav">
       <a href="#/items" data-v="items">Items</a>
       <a href="#/chars" data-v="chars" id="navChars" hidden>Characters</a>
+      <a href="#/craft" data-v="craft" id="navCraft" hidden>Crafting</a>
       <a href="#/ledger" data-v="ledger" id="navLedger" hidden>Ledger</a>
       <a href="#/groups" data-v="groups">Groups</a>
       <a href="#/scans" data-v="scans">Scans</a>
@@ -195,7 +208,7 @@ function moneyText(c) {
 }
 // Money that can go below zero (the ledger's net): a minus sign in front of the usual coins.
 function signedMoney(c) {
-  if (c == null || c >= 0) return money(c);
+  if (c == null || Math.round(c) >= 0) return money(c);
   const el = money(-c);
   el.prepend("−");
   el.classList.add("neg");
@@ -247,7 +260,7 @@ window.addEventListener("hashchange", render);
 // The desktop app tells the page when the game wrote new data (/reload, logout), so it redraws by itself.
 if (window.__TAURI__) window.__TAURI__.event.listen("data-changed", () => render());
 // Character pages exist only in the desktop app (the Python portal has no /api/chars).
-if (window.__TAURI__) for (const id of ["navChars", "navLedger"]) document.getElementById(id).hidden = false;
+if (window.__TAURI__) for (const id of ["navChars", "navCraft", "navLedger"]) document.getElementById(id).hidden = false;
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();
@@ -264,7 +277,7 @@ async function render() {
     await loadState();
     if (my !== renderSeq) return;
     const warn = S.state.warnings.map(w => h("div", { class: "warn" }, w));
-    const view = { items: viewItems, item: viewItem, chars: viewChars, ledger: viewLedger, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
+    const view = { items: viewItems, item: viewItem, chars: viewChars, craft: viewCraft, ledger: viewLedger, groups: viewGroups, scans: viewScans, logs: viewLogs }[r.view] || viewItems;
     const node = await view(r, my);
     if (node && my === renderSeq) main.replaceChildren(...warn, node);
   } catch (e) {
@@ -515,6 +528,113 @@ async function viewChars(r, my) {
     h("div", { class: "section charcards" }, v.chars.map(charCard)),
     h("div", { class: "section" }, h("h2", null, "Gold over time"), h("div", { class: "card" }, chart)),
     h("div", { class: "section" }, h("h2", null, "Where is it?"), h("div", { class: "search" }, q), results));
+}
+
+// Crafting (desktop app only): a character's recipes priced like the Craft tab in game, and their queue.
+const CRAFT_COLS = [["name", "Recipe"], ["cost", "Reagents", 1], ["costToday", "Today", 1], ["sale", "Sells for", 1],
+  ["profit", "Profit at market", 1], ["now", "Profit today", 1], ["margin", "Margin", 1]];
+const FROM = { ladder: "listings", lowest: "lowest", usual: "usual", vendor: "vendor" };
+function pct(x) { return x == null ? h("span", { class: "muted" }, "–") : h("span", { class: "num" }, Math.round(x * 100) + "%"); }
+function recipeDetail(e) {
+  const kv = (k, v, title) => h("div", { title }, h("span", { class: "k" }, k), v);
+  return h("div", null,
+    e.warn.length ? h("ul", { class: "wlist" }, e.warn.map(w => h("li", { class: "lv-" + w.level }, w.text))) : null,
+    h("div", { class: "kv" },
+      kv("Makes", h("span", { class: "num" }, e.amount === 1 ? "1" : String(e.amount))),
+      kv("Market value", money(e.value)), kv("Lowest now", money(e.low)),
+      kv("List at", money(e.sellAt), "The lowest listing now, never above market value"),
+      kv("Don't sell under", money(e.floor), "Below this you lose money, buying the reagents today (after the AH cut)"),
+      kv("Reagent budget", money(e.budget), "The most all reagents together may cost for one craft to break even"),
+      e.listed != null ? kv("Listed", h("span", { class: "num" }, fmtNum(e.listed) + (e.seen ? " · " + ago(e.seen) : ""))) : null),
+    h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Reagent"), h("th", { class: "num" }, "Need"), h("th", { class: "num" }, "Usual"),
+        h("th", { class: "num" }, "Lowest"), h("th", { class: "num" }, "Today"), h("th", { class: "num", title: "The most one may cost before the craft stops making money" }, "Break-even"))),
+      h("tbody", null, e.parts.map(p => h("tr", { class: "link", onclick: () => go("#/item/" + p.id) },
+        h("td", null, p.name || "item " + p.id, h("span", { class: "id" }, p.id), p.tag ? h("span", { class: "tagp" }, p.tag) : null,
+          p.source === "vendor" ? h("span", { class: "tagp" }, "vendor") : null),
+        h("td", { class: "num" }, fmtNum(p.q)), h("td", { class: "num" }, money(p.each)), h("td", { class: "num" }, money(p.low)),
+        h("td", { class: "num", title: p.todayFrom ? "from " + (FROM[p.todayFrom] || p.todayFrom) : null }, money(p.today)),
+        h("td", { class: "num" }, money(e.limits?.[p.id])))))));
+}
+
+async function viewCraft(r, my) {
+  const chars = await api("/api/crafting");
+  if (my !== renderSeq) return null;
+  document.title = "Crafting · Midas";
+  if (!chars.length) return h("div", { class: "empty" }, "No recipes yet: open a profession window in game with Midas installed, then /reload.");
+  const p = r.params;
+  const guid = chars.some(c => c.guid === p.get("char")) ? p.get("char") : chars[0].guid;
+  const ch = chars.find(c => c.guid === guid);
+  const prof = ch.profs.some(x => x.name === p.get("prof")) ? p.get("prof") : "";
+  const all = p.get("all") === "1", sort = p.get("sort") || "now", desc = p.has("desc") ? p.get("desc") === "1" : sort !== "name";
+  const link = (changes) => {
+    const q = new URLSearchParams({ char: guid, prof, all: all ? "1" : "0", sort, desc: desc ? "1" : "0", ...changes });
+    return "#/craft?" + q;
+  };
+  const [rows, queue] = await Promise.all([
+    api("/api/recipes", { guid, prof: prof || null, all, sort, desc }),
+    api("/api/craft_queue", { guid })]);
+  if (my !== renderSeq) return null;
+
+  const charChips = chars.length > 1 ? h("div", { class: "chips" }, chars.map(c =>
+    h("a", { class: "chip" + (c.guid === guid ? " on" : ""), href: link({ char: c.guid, prof: "" }) }, c.name))) : null;
+  const profChips = h("div", { class: "chips" },
+    h("a", { class: "chip" + (prof ? "" : " on"), href: link({ prof: "" }) }, "All professions"),
+    ch.profs.filter(x => x.recipes).map(x => h("a", { class: "chip" + (x.name === prof ? " on" : ""), href: link({ prof: x.name }),
+      title: `${x.known} of ${x.recipes} recipes known · read ${ago(x.t)}` }, `${x.name} ${x.skill ?? "?"}/${x.max ?? "?"}`)),
+    h("label", { class: "sub", style: "margin-left:8px" }, h("input", { type: "checkbox", checked: all, onchange: () => go(link({ all: all ? "0" : "1" })) }), " show recipes not learned"));
+
+  // The list: click a header to sort, a row to open its detail underneath.
+  const head = h("tr", null, CRAFT_COLS.map(([k, label, num]) => {
+    const th = h("th", { class: (num ? "num " : "") + "sortable", onclick: () => go(link({ sort: k, desc: k === sort ? (desc ? "0" : "1") : (k === "name" ? "0" : "1") })) }, label);
+    if (k === sort) th.append(h("span", { class: "arrow" }, desc ? "▼" : "▲"));
+    return th;
+  }), prof ? null : h("th", null, "Profession"));
+  const body = h("tbody");
+  for (const e of rows) {
+    const detail = h("tr", { class: "detail", hidden: true }, h("td", { colspan: prof ? 7 : 8 }));
+    const row = h("tr", { class: "link", onclick: () => {
+      if (!detail.firstChild.firstChild) detail.firstChild.append(recipeDetail(e));
+      detail.hidden = !detail.hidden;
+    } },
+      h("td", null, e.name, e.flag ? h("span", { class: "flag lv-" + e.flag, title: e.warn.find(w => w.kind !== "loses")?.text }) : null,
+        e.learned ? null : h("span", { class: "tagp" }, "not learned")),
+      h("td", { class: "num" }, money(e.cost)), h("td", { class: "num" }, money(e.costToday)), h("td", { class: "num" }, money(e.sale)),
+      h("td", { class: "num" }, signedMoney(e.profit)), h("td", { class: "num" }, signedMoney(e.now)), h("td", { class: "num" }, pct(e.margin)),
+      prof ? null : h("td", { class: "sub" }, e.prof));
+    body.append(row, detail);
+  }
+  const list = rows.length ? h("table", null, h("thead", null, head), body)
+    : h("div", { class: "empty" }, "No recipes that make an item" + (all ? "." : " are learned here."));
+
+  // The queue
+  let queueBox;
+  if (!queue.entries.length) queueBox = h("div", { class: "card empty" }, "The queue is empty. Add recipes from the Craft tab in game.");
+  else queueBox = h("div", null,
+    h("div", { class: "tiles" }, [["Buy", queue.buyCost, "what's missing, at today's prices"], ["All reagents", queue.allCost, "every craft at today's prices"],
+      ["Sells for", queue.sale, "at today's prices, after the AH cut"], ["Profit", queue.profit, "sale − all reagents"]]
+      .map(([k, v, hint]) => h("div", { class: "card tile" }, h("div", { class: "k" }, k), h("div", { class: "v" }, signedMoney(v)), h("div", { class: "h" }, hint)))),
+    h("div", { class: "cols", style: "margin-top:12px" },
+      h("div", { class: "card flush" }, h("table", null,
+        h("thead", null, h("tr", null, h("th", null, "Recipe"), h("th", { class: "num" }, "Crafts"), h("th", { class: "num" }, "Profit today each"))),
+        h("tbody", null, queue.entries.map(q => h("tr", null,
+          h("td", null, q.recipe ? q.recipe.name : h("span", { class: "muted" }, `recipe ${q.id} (open ${q.prof} in game to record it)`)),
+          h("td", { class: "num" }, fmtNum(q.n)), h("td", { class: "num" }, q.recipe ? signedMoney(q.recipe.now) : "–")))))),
+      h("div", { class: "card flush" }, h("table", null,
+        h("thead", null, h("tr", null, h("th", null, "Reagent"), h("th", { class: "num" }, "Need"), h("th", { class: "num", title: queue.bagsSeen ? "bags seen " + ago(queue.bagsSeen) : "bags never seen" }, "Have"),
+          h("th", { class: "num" }, "Buy"), h("th", { class: "num" }, "Today"), h("th", { class: "num" }, "Break-even"))),
+        h("tbody", null, queue.reagents.map(x => h("tr", { class: "link", onclick: () => go("#/item/" + x.id) },
+          h("td", null, x.name || "item " + x.id, x.vendor != null ? h("span", { class: "tagp" }, "vendor") : null),
+          h("td", { class: "num" }, fmtNum(x.need)), h("td", { class: "num" }, fmtNum(x.have)),
+          h("td", { class: "num" }, x.buy ? fmtNum(x.buy) : h("span", { class: "muted" }, "0")),
+          h("td", { class: "num" }, money(x.today)), h("td", { class: "num" }, money(x.limit)))))))),
+    h("p", { class: "sub" }, "Have = in the bags " + (queue.bagsSeen ? "when Midas last looked (" + ago(queue.bagsSeen) + ")" : "(not seen yet)") + "; the game's own queue window counts them live."));
+
+  return h("div", null,
+    charChips, profChips,
+    h("p", { class: "sub", style: "margin-top:0" }, `${ch.name} · priced on ${ch.ah ? ch.ah.split("|")[2] + " AH, server " + ch.ah.split("|")[0] : "no AH yet"} · ${rows.length} recipes. Same maths as the Craft tab in game; click a recipe for its reagents and warnings.`),
+    h("div", { class: "card flush" }, list),
+    h("div", { class: "section" }, h("h2", null, "Queue", ch.queued ? h("span", { class: "muted", style: "font-weight:400" }, ` · ${ch.queued} crafts`) : null), queueBox));
 }
 
 const KIND = { buy: "Bought", post: "Posted", cancel: "Cancelled", sale: "Sold" };

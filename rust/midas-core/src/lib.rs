@@ -17,6 +17,7 @@
 // `src/prices.rs`, and other crates may use it" (`pub` = public; everything is private by default).
 pub mod archive;
 pub mod chars;
+pub mod crafting;
 pub mod data;
 pub mod ledger;
 pub mod portal;

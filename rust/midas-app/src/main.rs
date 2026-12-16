@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use midas_core::chars::{CharsView, WhereRow};
+use midas_core::crafting::{CraftChar, QueueView, RecipeRow};
 use midas_core::data::{ArchiveMode, ScanInfo, SearchResult};
 use midas_core::ledger::LedgerView;
 use midas_core::portal::{self, GroupsView, ItemView, Logs, Portal, StateView};
@@ -105,6 +106,38 @@ async fn chars(portal: State<'_, Shared>) -> Result<CharsView, String> {
 }
 
 #[tauri::command]
+async fn crafting(portal: State<'_, Shared>) -> Result<Vec<CraftChar>, String> {
+    Ok(lock(&portal)?.current().crafting())
+}
+
+/// Optional arguments arrive as `Option`: the page may leave them out.
+#[tauri::command]
+async fn recipes(
+    portal: State<'_, Shared>,
+    guid: String,
+    prof: Option<String>,
+    all: Option<bool>,
+    sort: Option<String>,
+    desc: Option<bool>,
+) -> Result<Vec<RecipeRow>, String> {
+    Ok(lock(&portal)?.current().recipes(
+        &guid,
+        prof.as_deref().filter(|p| !p.is_empty()),
+        all.unwrap_or(false),
+        sort.as_deref().unwrap_or("now"),
+        desc.unwrap_or(true),
+        portal::now() as i64,
+    ))
+}
+
+#[tauri::command]
+async fn craft_queue(portal: State<'_, Shared>, guid: String) -> Result<QueueView, String> {
+    Ok(lock(&portal)?
+        .current()
+        .craft_queue(&guid, portal::now() as i64))
+}
+
+#[tauri::command]
 async fn ledger(portal: State<'_, Shared>) -> Result<LedgerView, String> {
     Ok(lock(&portal)?.current().ledger())
 }
@@ -178,7 +211,19 @@ fn main() {
         })
         // `generate_handler!` lists the commands the page may call by name.
         .invoke_handler(tauri::generate_handler![
-            state, search, item, groups, scans, logs, chars, holdings, ledger, reload
+            state,
+            search,
+            item,
+            groups,
+            scans,
+            logs,
+            chars,
+            holdings,
+            crafting,
+            recipes,
+            craft_queue,
+            ledger,
+            reload
         ])
         // `generate_context!` is a macro that reads tauri.conf.json at compile time and bakes the
         // settings and the page (everything in ui/) into the program.

@@ -69,6 +69,7 @@ yet seen working in the client. **Idea** = not built.
 | **Post tab knows what you craft**: posting an item this character makes shows "Break-even Z   crafted: X each today (usually Y)", adds **Craft profit** (what's left after the AH cut, the deposit and the crafting cost) to the cost block, and warns first when the price is under break-even | Seen in game 2026-12-14; the line was cut off and the cost block showed one line, both fixed (break-even first, one row per amount) | Same numbers as the Craft tab (`Crafts.R.ForProduct`: a known recipe first, then the cheapest per item). Cost is today's reagent prices, not what you actually paid: purchases aren't tracked yet |
 | **Crafting queue** (`Queue.lua`, `UI_Queue.lua`): **Queue** on the Craft detail adds N crafts; a separate movable window (Craft tab **Queue (N)**, or `/midas queue`) lists what's queued (- / + / x, profit today per entry), every reagent added up across recipes with what's in your bags and what's left to buy at today's price (vendor items marked), and totals (still to buy, every reagent, sells for, profit). **Shop for missing** sends only what's still needed to Shopping with the usual / break-even colours. Each finished craft takes one off | Verified 2026-12-14 (queued 20 Mongoose, crafted them, the queue counted to 0) | A recipe's ID is its craft spell ID (`UNIT_SPELLCAST_SUCCEEDED`, see CLIENT-NOTES); each count-down is logged in `queueLog`. Bags only (not the bank). A reagent shared by two recipes uses the lower break-even |
 | Shopping buy area: one-line rows (selection, then the list line with need / usual / break-even or the vendor items, then quantity + Buy), messages grow downward under them | Simulated | Before: the header wrapped and the warning grew upward over the quantity box and the Buy button |
+| **Desktop app: Crafting tab** (#20): each character's recipes priced like the Craft tab (same maths, ported to `midas-core/src/crafting.rs`), by profession, sortable, with a detail per recipe (reagents with usual / lowest / today / break-even, list-at, don't-sell-under, warnings) and the queue with reagent totals | Simulated | On Fookie's file, all 105 known recipes match the addon's own `R.Evaluate` exactly. The queue's "Have" is the last bags snapshot, not the bags right now |
 
 ### Ledger (`Ledger.lua`, step 1 of #19)
 | Feature | Status | Notes |
@@ -101,13 +102,13 @@ Roughly in the order they would be most useful. None of these are built.
    group and post it item by item with one click each.
 3. **Character portal** (below). The market-data half exists (the app and `tools/portal.py`); the addon's snapshot
    module is verified in game (step 6a) and the app's Characters page is built (step 6b, #18), as is the Ledger page
-   (step 7, #19). Later: crafting pages.
+   (step 7, #19) and the Crafting page (step 8, #20).
 4. **Ledger**: record sales and purchases (mail and AH events) into the database; profit per day and per item.
    Step 1 (recording in the addon) is built; buys and posts verified in game, sales wait for a real sale mail.
 5. **Crafting profit**: (1) record recipes from the profession window (built, `Crafts.lua`, not yet seen in game);
    (2) record vendor prices while a merchant is open (built, not yet seen in game); (3) a Craft tab (built, seen in game 2026-12-14): cost from
    reagent prices, sale value after the 5% AH cut, profit per craft, sortable; (4) a crafting page in the desktop
-   app across all characters. Later: a crafting queue.
+   app across all characters (built, #20). The crafting queue is built too (`Queue.lua`).
 6. **Mailing**: send items to alts by group, with the mailbox open.
 7. **Sniper / alerts**: flag listings far below market during a quick scan.
 8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder.
