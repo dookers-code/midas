@@ -94,11 +94,44 @@ setData({ m = 5, q = 5416, t = now - 7200, h = { 5 } })
 MidasDB.prices["6933|1|Alliance"][2447].h = { 0 }
 shift = false
 
--- pressing Shift while a tooltip is open redraws it
+-- pressing Shift while a tooltip is open redraws it, but only an item tooltip that has our Shift line
 shift = false; count = 5
+setData({ m = 5, q = 5416, t = now - 7200, h = { 5 } })
+GameTooltip.AddLine = function() end
+GameTooltip.AddDoubleLine = function() end
+GameTooltip.Show = function() end
+local showing = "item:2447"          -- what the tooltip shows: an item link, or nil for a unit
+GameTooltip.GetItem = function() if showing then return "Peacebloom", showing end end
 GameTooltip.IsShown = function() return true end
 GameTooltip.RefreshData = function() GameTooltip.refreshed = GameTooltip.refreshed + 1 end
-modFrame.scripts.OnEvent(modFrame, "MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+local function press(key) modFrame.scripts.OnEvent(modFrame, "MODIFIER_STATE_CHANGED", key or "LSHIFT", 1) end
+
+-- the bug: hovering a unit after an item. Redrawing a unit tooltip from addon code trips the client's
+-- secret values, so it must never happen.
+ns.AddTooltipLines(GameTooltip, 2447)       -- an item tooltip with the Shift line (5 carried)
+showing = nil                                -- ...then the tooltip moves on to a player or NPC
+press()
+check("unit tooltip after an item: Shift does not redraw it", GameTooltip.refreshed == 0)
+showing = "item:2447"
+press()
+check("and once it moved on, the old item is forgotten", GameTooltip.refreshed == 0)
+
+-- an item tooltip without the Shift line (only one carried) has nothing to swap
+count = 1
+ns.AddTooltipLines(GameTooltip, 2447)
+press()
+check("no Shift line: no redraw", GameTooltip.refreshed == 0)
+
+-- a different item than the one that got the Shift line
+count = 5
+ns.AddTooltipLines(GameTooltip, 2447)
+showing = "item:785"
+press()
+check("a different item now showing: no redraw", GameTooltip.refreshed == 0)
+
+ns.AddTooltipLines(GameTooltip, 2447)
+showing = "item:2447"
+press()
 check("Shift press refreshes an open tooltip", GameTooltip.refreshed == 1)
 modFrame.scripts.OnEvent(modFrame, "MODIFIER_STATE_CHANGED", "RSHIFT", 0)
 check("Shift release refreshes it again", GameTooltip.refreshed == 2)

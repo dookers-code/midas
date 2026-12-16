@@ -23,8 +23,13 @@ local function trendLine(rec)
   return label, change .. "  |cff999999(was " .. ns.Money(past) .. ")|r"
 end
 
+-- Which item each tooltip last got a Shift line for (weak keys: tooltips are never freed, but tidy anyway).
+-- The Shift refresh below only redraws a tooltip that still shows that item.
+local shiftItem = setmetatable({}, { __mode = "k" })
+
 -- Layout note: the number of lines must not depend on the Shift key, or the tooltip jumps when it is pressed.
 local function addLines(tooltip, itemID)
+  shiftItem[tooltip] = nil
   if not ns.S("tooltip") or not itemID or not MidasDB.prices then return end
   local rows = ns.LookupItem(itemID)
   if #rows == 0 then return end
@@ -45,6 +50,7 @@ local function addLines(tooltip, itemID)
   -- everything you carry: one line that swaps its text when Shift is held (same height either way)
   local count = bagCount(itemID)
   if count > 1 then
+    shiftItem[tooltip] = itemID
     local r = rows[1]
     if IsShiftKeyDown() then
       local total = (r.mv and r.mv > 0) and ns.Money(r.mv * count) or "|cff999999no price yet|r"
@@ -73,13 +79,27 @@ else
   hook(GameTooltip); hook(ItemRefTooltip)
 end
 
--- A tooltip does not redraw when Shift is pressed while it is already showing, so do it ourselves.
+-- The item ID a tooltip shows right now, or nil (a unit, a spell, nothing...).
+local function shownItemID(tip)
+  if not tip.GetItem then return nil end
+  local ok, _, link = pcall(tip.GetItem, tip)
+  if not ok or type(link) ~= "string" then return nil end
+  return tonumber(link:match("item:(%d+)"))
+end
+
+-- A tooltip does not redraw when Shift is pressed while it is already showing, so do it ourselves, but
+-- ONLY for an item tooltip that has our Shift line. Redrawing anything else from addon code is unsafe in the
+-- current client: unit tooltips carry "secret values", and a redraw started by an addon makes Blizzard's own
+-- tooltip code fail on them (hundreds of UnitPlayerControlled errors in BugGrabber, one per Shift press).
 local mod = CreateFrame("Frame")
 pcall(mod.RegisterEvent, mod, "MODIFIER_STATE_CHANGED")
 mod:SetScript("OnEvent", function(_, _, key)
   if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
   local tip = GameTooltip
   if not (tip and tip.IsShown and tip:IsShown()) then return end
+  local wanted = shiftItem[tip]
+  if not wanted then return end
+  if shownItemID(tip) ~= wanted then shiftItem[tip] = nil; return end   -- it moved on to a unit, spell...
   if tip.RefreshData then
     pcall(tip.RefreshData, tip)
   elseif tip.GetItem then

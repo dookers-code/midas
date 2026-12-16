@@ -68,6 +68,11 @@ Items marked *(verified)* were confirmed in the running game.
   (hooking Blizzard's tab system risks tainting the game's own purchase buttons). Other addons' buttons can sit on top of it,
   so it has a high frame level. Its top edge is anchored so selecting it grows it downward.
 - Tooltips do not redraw when Shift is pressed; Midas listens for `MODIFIER_STATE_CHANGED` and calls `RefreshData`.
+  **Only on an item tooltip that has Midas's Shift line** *(seen 2026-12, after a client update)*: unit tooltips now
+  carry *secret values*, and a `RefreshData` started by addon code makes Blizzard's `GameTooltip_UnitColor` fail with
+  "bad argument #1 to 'UnitPlayerControlled' ... Secret values are only allowed during untainted execution", once
+  per Shift press (601 BugGrabber entries). `pcall` around it does not help: Blizzard's tooltip code reports the
+  error through its own handler. Rule: never redraw, re-set or query a tooltip that may show a unit from addon code.
   The number of tooltip lines must not depend on Shift, or the tooltip jumps.
 - Fixed-width money columns can wrap with coin icons; money fields use `SetWordWrap(false)`.
 - Auctionator can stay enabled alongside Midas (verified); it adds its own tabs to the same row.
