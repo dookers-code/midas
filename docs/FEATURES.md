@@ -26,6 +26,7 @@ yet seen working in the client. **Idea** = not built.
 | Tab | What it does | Status |
 |---|---|---|
 | **Scan** | Full/Quick scan buttons, live status and progress, per-AH last scan, cooldown estimate | Verified |
+| **Scan: Bargains** (#23) | After every scan (quick or full): items whose lowest is at least `snipePct`% (default 50) under the market value from *before* that scan; 1s+ items with 3+ samples only, deepest 50 kept. Chat says how many; a row click or *Search them all* opens Shopping on just those items (buying stays Buy, Confirm). Setting in Settings, 0 = off | Simulated (`tests/test_bargains.lua`, `ui_smoke.lua`); not yet seen in game |
 | **Prices** | Every scanned item with market value, lowest price, quantity, age. Category/type menus built from your data; search language (`mv>5g qty>100 age<2d t:herb g:mygroup`); sortable | Verified |
 | **Groups** | Named groups of items and **saved searches**; add from Prices results, bags (picker), pasted names/ids/links | Verified |
 | **Shopping** | Pick a group or filter, press Search: every listing of every item appears, best deals first. Click a listing, choose quantity, **Buy**, then **Confirm** (two clicks). Price guard: Confirm needs Shift if the quote is >10% above the listings you saw | Verified for stackable items; single-auction buying is **untested** |
@@ -114,7 +115,7 @@ Roughly in the order they would be most useful. None of these are built.
    reagent prices, sale value after the 5% AH cut, profit per craft, sortable; (4) a crafting page in the desktop
    app across all characters (built, #20). The crafting queue is built too (`Queue.lua`).
 6. **Mailing**: send items to alts by group, with the mailbox open.
-7. **Sniper / alerts**: flag listings far below market during a quick scan.
+7. **Sniper / alerts**: flag listings far below market during a quick scan. Built (#23, see Scan: Bargains).
 8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder. Tooltip lines built (#22, see Tooltips); the Shopping tab's buy box already showed it for live searches. Not yet on the Prices tab.
 9. **Price formulas** (TSM-style custom prices such as `min(avgprice*1.2, craftcost)`).
 10. **Destroying helper**: milling / prospecting / disenchanting value vs selling.

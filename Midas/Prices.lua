@@ -132,6 +132,36 @@ end
 
 function ns.AHLabel(ahKey) return ahKey:match("([^|]+)$") or ahKey end
 
+-- Bargains (#23): after a scan, the items whose lowest listing is far below their market value. Compared with
+-- the market value from *before* this scan, so a cheap listing can't drag its own yardstick down.
+ns.BARGAIN_MIN_MV = 100      -- items worth under 1s aren't worth the trip
+ns.BARGAIN_MIN_SAMPLES = 3   -- with fewer samples the market value is a plain average: too easily wrong
+ns.BARGAIN_MAX = 50          -- the list keeps the deepest discounts only
+
+-- items: { [itemID] = { lowest, quantity, auctions } } from a scan; db: MidasDB.prices[ahKey] before the scan
+-- updates it; pct: how far under market value (50 = half price or less). Returns { { id, p, mv, q, off } },
+-- deepest discount first; `off` is the share under market (0.6 = 60% under).
+function ns.FindBargains(items, db, pct)
+  local out = {}
+  if not (db and pct and pct > 0) then return out end
+  local limit = 1 - pct / 100
+  for id, row in pairs(items) do
+    local rec = db[id]
+    local h = rec and rec.h
+    local mv = h and #h >= ns.BARGAIN_MIN_SAMPLES and ns.MarketValue(h)
+    local p = row[1]
+    if mv and mv >= ns.BARGAIN_MIN_MV and p and p > 0 and p <= mv * limit then
+      out[#out + 1] = { id = id, p = p, mv = mv, q = row[2] or 0, off = 1 - p / mv }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.off ~= b.off then return a.off > b.off end
+    return a.id < b.id
+  end)
+  for i = #out, ns.BARGAIN_MAX + 1, -1 do out[i] = nil end
+  return out
+end
+
 -- What buying several costs (#22). "Lowest" is the single cheapest listing; buying 20 can cost far more.
 -- A full scan sees every auction, so it records, per item, the average price each when buying the cheapest
 -- 1, 5, 20 and 100: MidasDB.depth[ahKey] = { t = scan time, items = { [itemID] = { e1, e5, e20, e100 } } }.

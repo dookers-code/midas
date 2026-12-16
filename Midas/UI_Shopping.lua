@@ -632,6 +632,27 @@ function ns.ShopForPlan(plan)
   updateControls()
 end
 
+-- Open this tab on a short list of items (the Scan tab's bargains): a group of just those items, searched live
+-- straight away when the auction house is open. Buying is the usual Buy -> Confirm.
+function ns.ShopForItems(title, ids)
+  if not ids or #ids == 0 then return end
+  local entries = {}
+  for i, id in ipairs(ids) do entries[i] = { type = "item", id = id } end
+  panel.plan, panel.source = nil, { name = title, entries = entries }
+  UI.Select("shopping")
+  if not panel.filterBox then return end
+  panel.filterBox:SetText("")
+  if ns.IsAHOpen() and not ns.Live.IsActive() then
+    doSearch()
+  else
+    panel.ids, panel.selItem, panel.selListing = ids, nil, nil
+    refreshLists()
+    setStatus(ns.IsAHOpen() and ("%s: another search is still running; press Search when it's done."):format(title)
+      or ("%s: open the auction house and press Search."):format(title))
+  end
+  updateControls()
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("AUCTION_HOUSE_SHOW")
 ev:RegisterEvent("AUCTION_HOUSE_CLOSED")

@@ -830,6 +830,41 @@ do
   API.GetOwnedAuctions, API.CalculateCommodityDeposit, API.CancelAuction = savedOwned, savedDeposit, savedCancel
 end
 
+-- Bargains (#23): the Scan tab lists the newest scan's bargains; a click searches them on the Shopping tab.
+do
+  local key = next(MidasDB.prices or {}) or "6933|1|Alliance"
+  MidasDB.bargains = { [key] = { t = time(), mode = "quick", pct = 50, list = {
+    { id = 10, p = 200, mv = 500, q = 20, off = 0.6 }, { id = 11, p = 700, mv = 1500, q = 40, off = 0.53 } } } }
+  try("scan tab open", ns.UI.Select, "scan")
+  local scanPanel
+  for _, k in ipairs(ns.UI.order) do if k == "scan" then scanPanel = true end end
+  check("scan tab exists", scanPanel)
+  local before, buysBefore = #searches, #purchases
+  local wasOpen = ns.IsAHOpen
+  ns.IsAHOpen = function() return false end
+  check("Search them all with the AH closed: no error", pcall(ns.ShopForItems, "Bargains", { 10, 11 }))
+  check("closed: says to open the AH, searches nothing", #searches == before
+    and sp.status:GetText():find("open the auction house", 1, true) ~= nil)
+  ns.IsAHOpen = function() return true end
+  pump(clock + 600)   -- let an earlier scenario's live search finish
+  if ns.Live.IsActive() then
+    check("busy: says another search is running", pcall(ns.ShopForItems, "Bargains", { 10, 11 })
+      and sp.status:GetText():find("still running", 1, true) ~= nil)
+    ns.Live.Cancel()
+    pump(clock + 60)
+  end
+  before = #searches
+  local ok = pcall(ns.ShopForItems, "Bargains", { 10, 11 })
+  check("Search them all: no error", ok)
+  pump(clock + 60)
+  ns.IsAHOpen = wasOpen
+  check("it opens the Shopping tab", ns.UI.current == "shopping")
+  check("on a group of just those items", sp.source and sp.source.name == "Bargains" and #sp.ids == 2)
+  check("and searches them live", #searches == before + 2)
+  check("nothing was bought or quoted", #purchases == buysBefore)
+  sp.source = nil
+end
+
 -- the tab row must fit the 780 px window (8 tabs at 100 px would not)
 local step = ns.UI.TabStep(780, #ns.UI.order)
 check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)
