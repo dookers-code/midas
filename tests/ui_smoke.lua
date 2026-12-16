@@ -1,9 +1,11 @@
 -- Run with: lua5.1 tests/ui_smoke.lua   (from the repo root)
 -- Loads every addon file in TOC order against a permissive stand-in for the WoW API, then builds every tab
--- and fires the main button handlers. This finds nil calls, bad load order and typos; it cannot judge layout.
+-- and fires the main button handlers. This finds nil calls, bad load order and typos; it cannot judge layout
+-- by itself, but it records every anchor and size so tools/layout_report.lua can look for overlaps.
 local errors = {}
 local function note(where, err) errors[#errors + 1] = where .. ": " .. tostring(err) end
 
+local allFonts = {}   -- every font string, for tools/layout_report.lua
 local function newFrame()
   local f = { _scripts = {}, _shown = true, _text = "" }
   return setmetatable(f, { __index = function(t, k)
@@ -21,7 +23,29 @@ local function newFrame()
     elseif k == "Hide" then fn = function(self) self._shown = false end
     elseif k == "SetShown" then fn = function(self, v) self._shown = v and true or false end
     elseif k == "IsShown" then fn = function(self) return self._shown end
-    elseif k == "CreateTexture" or k == "CreateFontString" then fn = function() return newFrame() end
+    elseif k == "CreateTexture" or k == "CreateFontString" then fn = function(self, _, _, template)
+      local c = newFrame()
+      c._parent, c._kind, c._template = self, (k == "CreateFontString") and "font" or "texture", template
+      if k == "CreateFontString" then allFonts[#allFonts + 1] = c end
+      return c
+    end
+    -- layout, recorded for tools/layout_report.lua (nothing here checks it)
+    elseif k == "SetPoint" then fn = function(self, point, a, b, c, d)
+      if not rawget(self, "_points") then rawset(self, "_points", {}) end
+      if type(a) == "number" or a == nil then
+        self._points[#self._points + 1] = { point = point, x = a or 0, y = b or 0 }
+      elseif type(b) == "number" or b == nil then   -- (point, relativeTo, x, y)
+        self._points[#self._points + 1] = { point = point, rel = a, relPoint = point, x = b or 0, y = c or 0 }
+      else
+        self._points[#self._points + 1] = { point = point, rel = a, relPoint = b, x = c or 0, y = d or 0 }
+      end
+    end
+    elseif k == "ClearAllPoints" then fn = function(self) self._points = {}; self._all = nil end
+    elseif k == "SetAllPoints" then fn = function(self, rel) self._all = rel or true end
+    elseif k == "SetWidth" then fn = function(self, w) self._w = w end
+    elseif k == "SetHeight" then fn = function(self, h) self._h = h end
+    elseif k == "SetSize" then fn = function(self, w, h) self._w, self._h = w, h end
+    elseif k == "SetWordWrap" then fn = function(self, v) self._wrap = v end
     elseif k == "GetParent" then fn = function(self) return self._parent or newFrame() end
     elseif k == "SetParent" then fn = function(self, p) self._parent = p end
     elseif k == "GetNumPoints" then fn = function() return 0 end
@@ -32,6 +56,7 @@ local function newFrame()
     elseif k == "IsEnabled" then fn = function(self) return self._disabled == false end   -- false until enabled
     elseif k == "GetFrameStrata" then fn = function() return "MEDIUM" end
     elseif k == "GetFrameLevel" then fn = function() return 1 end
+    elseif k:sub(1, 1) == "_" then return nil   -- recorded fields only, never a stub
     elseif k:sub(1, 3) == "Get" then fn = function() return 100 end
     else fn = function() end end
     rawset(t, k, fn)
@@ -40,7 +65,12 @@ local function newFrame()
 end
 
 local allFrames = {}
-_G.CreateFrame = function() local f = newFrame(); allFrames[#allFrames + 1] = f; return f end
+_G.CreateFrame = function(kind, _, parent, template)
+  local f = newFrame()
+  f._kind, f._parent, f._template = kind, parent, template
+  allFrames[#allFrames + 1] = f
+  return f
+end
 _G.UIParent = newFrame()
 _G.GameTooltip, _G.ItemRefTooltip = newFrame(), newFrame()
 _G.UISpecialFrames, _G.SlashCmdList = {}, {}
@@ -839,6 +869,9 @@ end
 local step = ns.UI.TabStep(780, #ns.UI.order)
 check("all tabs fit in the window", 12 + step * #ns.UI.order <= 780 and step >= 90)
 check("up to 7 tabs keep their full width", ns.UI.TabStep(780, 7) == 100)
+
+-- for tools/layout_report.lua
+_G.__smoke = { ns = ns, frames = allFrames, fonts = allFonts }
 
 if #errors == 0 then
   io.write(("smoke test OK: %d files loaded, %d tabs built\n"):format(#order, #ns.UI.order))

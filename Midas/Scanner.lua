@@ -4,6 +4,7 @@ local _, ns = ...
 -- Aggregates per itemID and stores a compact snapshot in MidasDB.scans.
 local MAX_SCANS_IN_GAME = 12   -- the ingest script keeps full history outside the game
 local CHUNK = 1500
+local DEPTH_CHUNK = 400   -- items per frame when working out what buying several costs (sorting each one's auctions)
 
 -- Always recorded in MidasDB.log and shown in the UI status line. Printed to chat only when
 -- `important` is true or /midas debug is on.
@@ -109,6 +110,40 @@ end
 
 function ns.CountKeys(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 
+-- After a full scan: what buying 1 / 5 / 20 / 100 costs each, per item (ns.DepthOf), a few hundred items per
+-- frame so the game doesn't freeze. Then `done`, which saves the scan. A failure here is logged and skips the
+-- depth only: it must never lose the scan.
+local function depthPass(agg, done)
+  local ids = {}
+  for id, a in pairs(agg) do
+    if a.p and a.qty >= ns.DEPTH_N[2] then ids[#ids + 1] = id else a.p, a.c = nil, nil end
+  end
+  local depth, j = {}, 0
+  local function step()
+    local ok, err = pcall(function()
+      local stop = math.min(j + DEPTH_CHUNK, #ids)
+      while j < stop do
+        j = j + 1
+        local a = agg[ids[j]]
+        depth[ids[j]] = ns.DepthOf(a.p, a.c)
+        a.p, a.c = nil, nil   -- free the per-auction lists as we go
+      end
+    end)
+    if not ok then
+      log("couldn't work out buy-several prices: " .. tostring(err))
+      depth, j = nil, #ids
+    end
+    if j < #ids then
+      ns.Progress(j / #ids, ("Working out what buying several costs: %d%%"):format(math.floor(j / #ids * 100)))
+      C_Timer.After(0, step)
+    else
+      if depth then ns.SetDepth(ns.RealmKey(), depth, time()) end
+      done()
+    end
+  end
+  step()
+end
+
 local function process()
   local num = C_AuctionHouse.GetNumReplicateItems()
   local agg, sample, i = {}, {}, 0
@@ -124,15 +159,18 @@ local function process()
         if #sample < 40 then sample[#sample + 1] = { itemID, name, count, minBid, buyout } end
         local unit = buyout / count
         local a = agg[itemID]
-        if not a then a = { min = unit, qty = 0, n = 0 }; agg[itemID] = a end
+        if not a then a = { min = unit, qty = 0, n = 0, p = {}, c = {} }; agg[itemID] = a end
         if unit < a.min then a.min = unit end
         a.qty = a.qty + count
         a.n = a.n + 1
+        a.p[a.n], a.c[a.n] = unit, count   -- every auction, for what buying several costs (depthPass)
       end
     end
     if i < num then
       ns.Progress(i / num, ("Processing auctions: %d%%"):format(math.floor(i / num * 100)))
       C_Timer.After(0, step)
+    elseif ns.DepthOf then
+      depthPass(agg, function() finish(agg, num, sample, "full") end)
     else
       finish(agg, num, sample, "full")
     end

@@ -162,6 +162,67 @@ function ns.FindBargains(items, db, pct)
   return out
 end
 
+-- What buying several costs (#22). "Lowest" is the single cheapest listing; buying 20 can cost far more.
+-- A full scan sees every auction, so it records, per item, the average price each when buying the cheapest
+-- 1, 5, 20 and 100: MidasDB.depth[ahKey] = { t = scan time, items = { [itemID] = { e1, e5, e20, e100 } } }.
+-- 0 means the AH didn't have that many. Four numbers per item, not the whole ladder: the ladder of every item
+-- would add megabytes to Midas.lua.
+ns.DEPTH_N = { 1, 5, 20, 100 }
+
+-- prices, counts: one unit price and quantity per auction, in any order. Returns { e1, e5, e20, e100 } (or one
+-- number per amount in `need`, ascending), each the average unit price (rounded copper) of the cheapest N
+-- units, or 0 when there aren't N.
+function ns.DepthOf(prices, counts, need)
+  need = need or ns.DEPTH_N
+  local idx = {}
+  for i = 1, #prices do idx[i] = i end
+  table.sort(idx, function(a, b) return prices[a] < prices[b] end)
+  local out, k = {}, 1
+  local have, cost = 0, 0
+  for _, i in ipairs(idx) do
+    local p, c = prices[i], counts[i]
+    -- this auction may complete several of the amounts (one auction of 200 fills 1, 5, 20 and 100)
+    while k <= #need and have + c >= need[k] do
+      out[k] = math.floor((cost + (need[k] - have) * p) / need[k] + 0.5)
+      k = k + 1
+    end
+    if k > #need then break end
+    have, cost = have + c, cost + c * p
+  end
+  for j = k, #need do out[j] = 0 end
+  return out
+end
+
+function ns.SetDepth(ahKey, items, now)
+  MidasDB.depth = MidasDB.depth or {}
+  MidasDB.depth[ahKey] = { t = now, items = items }
+end
+
+ns.LIVE_LADDER_AGE = 3600   -- a live search's listings this fresh beat the last full scan (as on the Craft tab)
+
+-- What buying n costs each on ahKey right now, as well as Midas knows: from listings searched live within
+-- the hour when they reach n (Shopping and Post keep the cheapest 15), else from the last full scan (n must be
+-- one of DEPTH_N there). Returns each, the lowest single price from the same source, "live" or "scan", and its
+-- time; nil when neither knows.
+function ns.BuyEach(ahKey, id, n, now)
+  now = now or time()
+  local ls = MidasDB.listings and MidasDB.listings[ahKey] and MidasDB.listings[ahKey][id]
+  if ls and ls.l and ls.t and now - ls.t < ns.LIVE_LADDER_AGE and #ls.l > 0 then
+    local prices, counts = {}, {}
+    for i, l in ipairs(ls.l) do prices[i], counts[i] = l.p, l.q or 1 end
+    local d = ns.DepthOf(prices, counts, { 1, n })
+    if d[2] > 0 then return d[2], d[1], "live", ls.t end
+  end
+  local dp = MidasDB.depth and MidasDB.depth[ahKey]
+  local row = dp and dp.items and dp.items[id]
+  if row then
+    for k, want in ipairs(ns.DEPTH_N) do
+      if want == n and (row[k] or 0) > 0 then return row[k], row[1], "scan", dp.t end
+    end
+  end
+  return nil
+end
+
 local COIN = {
   g = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t",
   s = "|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t",
