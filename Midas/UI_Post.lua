@@ -322,8 +322,8 @@ end
 UI.RegisterPanel("post", "Post", function(f)
   -- left: bag items
   UI.Text(f, "Your bags", "GameFontNormal"):SetPoint("TOPLEFT", 14, -12)
-  local search = UI.EditBox(f, 130, 20)
-  search:SetPoint("TOPLEFT", 90, -10)
+  local search = UI.EditBox(f, 84, 20)   -- ends before Refresh (x 186); the box's border sticks out ~5 px
+  search:SetPoint("TOPLEFT", 92, -10)
   search:SetScript("OnTextChanged", function(self) panel.filter = self:GetText() or ""; loadBags() end)
   local reload = UI.Button(f, "Refresh", 60, 20, function() loadBags() end)
   reload:SetPoint("TOPRIGHT", f, "TOPLEFT", 246, -10)
@@ -391,6 +391,7 @@ UI.RegisterPanel("post", "Post", function(f)
       row.price = UI.Text(row, "", "GameFontHighlight"); row.price:SetWordWrap(false); row.price:SetPoint("LEFT", 4, 0); row.price:SetWidth(100)
       row.qty = UI.Text(row, "", "GameFontHighlight"); row.qty:SetPoint("LEFT", 108, 0); row.qty:SetWidth(50)
       row.owner = UI.Text(row, "", "GameFontHighlightSmall"); row.owner:SetPoint("LEFT", 160, 0); row.owner:SetWidth(70)
+      row.owner:SetWordWrap(false)   -- long seller names are cut, not wrapped onto a second line
       row.owner:SetTextColor(0.7, 0.7, 0.7)
       row:SetScript("OnClick", function(self)   -- click a listing to price just under it
         if self.listing and panel.sel then
