@@ -20,6 +20,7 @@ yet seen working in the client. **Idea** = not built.
 | `AH price`, `Lowest`, trend line, "N listed, scanned Xh ago" | Verified (layout), trend Simulated |
 | Hold **Shift**: one line swaps to the value of everything in your bags (no layout shift) | Simulated |
 | Coin icons instead of g/s/c (setting `moneyIcons`) | Verified |
+| **Buying 20 / Buying 100** (#22): what the cheapest 20 and 100 cost each and how far above the lowest, from a live search within the hour or else the last full scan (`MidasDB.depth`); hidden when it's the same as the lowest | Simulated (`tests/test_depth.lua`, a stubbed full scan included); not yet seen in game |
 
 ### Windows
 | Tab | What it does | Status |
@@ -114,7 +115,7 @@ Roughly in the order they would be most useful. None of these are built.
    app across all characters (built, #20). The crafting queue is built too (`Queue.lua`).
 6. **Mailing**: send items to alts by group, with the mailbox open.
 7. **Sniper / alerts**: flag listings far below market during a quick scan.
-8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder.
+8. **Quantity-aware price**: "buying N would cost X each", from the listing ladder. Tooltip lines built (#22, see Tooltips); the Shopping tab's buy box already showed it for live searches. Not yet on the Prices tab.
 9. **Price formulas** (TSM-style custom prices such as `min(avgprice*1.2, craftcost)`).
 10. **Destroying helper**: milling / prospecting / disenchanting value vs selling.
 11. **Charts**: price history graphs per item from the SQLite history.
